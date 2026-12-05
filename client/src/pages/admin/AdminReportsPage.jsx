@@ -27,12 +27,14 @@ export const AdminReportsPage = () => {
 
   const [statusFilter, setStatusFilter] = useState('');
   const [contentTypeFilter, setContentTypeFilter] = useState('');
+  const [reasonFilter, setReasonFilter] = useState('');
 
   // Resolution Modal
   const [selectedReport, setSelectedReport] = useState(null);
   const [resolutionStatus, setResolutionStatus] = useState('resolved');
-  const [resolutionAction, setResolutionAction] = useState('content_removed');
+  const [resolutionAction, setResolutionAction] = useState('removed');
   const [resolutionNotes, setResolutionNotes] = useState('');
+  const [internalNotes, setInternalNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const fetchReports = async (page = 1) => {
@@ -43,7 +45,8 @@ export const AdminReportsPage = () => {
         page,
         limit: 12,
         status: statusFilter || undefined,
-        contentType: contentTypeFilter || undefined
+        contentType: contentTypeFilter || undefined,
+        reason: reasonFilter || undefined
       });
       setReports(res?.data?.reports || []);
       setPagination(res?.data?.pagination || { page: 1, totalPages: 1, total: 0 });
@@ -57,7 +60,7 @@ export const AdminReportsPage = () => {
 
   useEffect(() => {
     fetchReports(1);
-  }, [statusFilter, contentTypeFilter]);
+  }, [statusFilter, contentTypeFilter, reasonFilter]);
 
   const handleResolveSubmit = async (e) => {
     e.preventDefault();
@@ -67,11 +70,13 @@ export const AdminReportsPage = () => {
     try {
       await adminService.resolveReport(selectedReport._id, {
         status: resolutionStatus,
-        action: resolutionAction,
-        notes: resolutionNotes.trim()
+        resolutionAction,
+        resolutionNotes: resolutionNotes.trim(),
+        internalNotes: internalNotes.trim()
       });
       setSelectedReport(null);
       setResolutionNotes('');
+      setInternalNotes('');
       fetchReports(pagination.page);
     } catch (err) {
       alert(err.response?.data?.message || err.message || 'Failed to update report');
@@ -83,7 +88,10 @@ export const AdminReportsPage = () => {
   const getTargetTitle = (rep) => {
     if (rep.video?.title) return rep.video.title;
     if (rep.short?.title) return rep.short.title;
-    if (rep.comment?.text) return `Comment: "${rep.comment.text.slice(0, 40)}..."`;
+    if (rep.comment?.content || rep.comment?.text) {
+      const txt = rep.comment.content || rep.comment.text;
+      return `Comment: "${txt.slice(0, 48)}${txt.length > 48 ? '...' : ''}"`;
+    }
     if (rep.channel?.name) return `Channel: ${rep.channel.name}`;
     if (rep.reportedUser?.name) return `User: @${rep.reportedUser.username}`;
     return 'Content Target';
@@ -130,11 +138,26 @@ export const AdminReportsPage = () => {
             className="text-xs px-3 py-2 bg-gray-50 dark:bg-neutral-900 border border-gray-200 dark:border-gray-800 rounded-xl focus:outline-none"
           >
             <option value="">All Content Types</option>
-            <option value="video">Videos</option>
-            <option value="short">Shorts</option>
-            <option value="comment">Comments</option>
-            <option value="channel">Channels</option>
-            <option value="user">Users</option>
+            <option value="Video">Videos</option>
+            <option value="Short">Shorts</option>
+            <option value="Comment">Comments</option>
+            <option value="Channel">Channels</option>
+            <option value="User">Users</option>
+          </select>
+
+          <select
+            value={reasonFilter}
+            onChange={(e) => setReasonFilter(e.target.value)}
+            className="text-xs px-3 py-2 bg-gray-50 dark:bg-neutral-900 border border-gray-200 dark:border-gray-800 rounded-xl focus:outline-none"
+          >
+            <option value="">All Reasons</option>
+            <option value="spam">Spam</option>
+            <option value="harassment">Harassment</option>
+            <option value="offensive">Offensive</option>
+            <option value="hate">Hate Speech</option>
+            <option value="threatening">Threatening</option>
+            <option value="misleading_links">Harmful Links</option>
+            <option value="other">Other</option>
           </select>
         </div>
 
@@ -309,11 +332,11 @@ export const AdminReportsPage = () => {
                   onChange={(e) => setResolutionAction(e.target.value)}
                   className="w-full text-xs mt-1 p-2.5 rounded-xl bg-gray-50 dark:bg-neutral-900 border border-gray-200 dark:border-gray-800"
                 >
-                  <option value="content_removed">Content Removed</option>
-                  <option value="content_restricted">Content Restricted / Age-Gated</option>
-                  <option value="user_suspended">User Suspended</option>
-                  <option value="warning_issued">Warning Issued to Creator</option>
-                  <option value="no_action">No Action (False Report)</option>
+                  <option value="removed">Remove Target Content</option>
+                  <option value="restricted">Restrict Content</option>
+                  <option value="warning">Issue Warning to Author</option>
+                  <option value="approved">Approve / Restore Clean</option>
+                  <option value="none">No Action (Dismiss)</option>
                 </select>
               </div>
 

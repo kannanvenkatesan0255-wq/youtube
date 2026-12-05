@@ -143,7 +143,18 @@ const setReaction = async (req, res, next) => {
           const notifType =
             contentType === 'Short'
               ? NOTIFICATION_TYPES.SHORT_LIKE
+              : contentType === 'Comment'
+              ? NOTIFICATION_TYPES.COMMENT_LIKE
               : NOTIFICATION_TYPES.VIDEO_LIKE;
+
+          const notifLink =
+            contentType === 'Comment'
+              ? doc.contentType === 'Short'
+                ? `/shorts/${doc.short || doc.contentId}?commentId=${contentId}`
+                : `/watch/${doc.video || doc.contentId}?commentId=${contentId}`
+              : contentType === 'Short'
+              ? `/shorts/${contentId}`
+              : `/watch/${contentId}`;
 
           createNotification({
             recipient: ownerId,
@@ -151,35 +162,59 @@ const setReaction = async (req, res, next) => {
             type: notifType,
             contentType,
             contentId,
-            video: contentType === 'Video' ? contentId : null,
-            short: contentType === 'Short' ? contentId : null,
+            video: contentType === 'Video' ? contentId : doc.video || null,
+            short: contentType === 'Short' ? contentId : doc.short || null,
             comment: contentType === 'Comment' ? contentId : null,
             message: `${req.user.name || req.user.username} liked your ${contentType.toLowerCase()}`,
-            link: contentType === 'Short' ? `/shorts/${contentId}` : `/watch/${contentId}`
+            link: notifLink
           });
         }
       }
     } else {
-      // --- CASE 3: NEW REACTION ---
-      await Like.create({
-        user: userId,
-        [fieldKey]: contentId,
-        contentId,
-        contentType,
-        type: reaction
-      });
+      // --- CASE 3: NEW REACTION (with race-condition guard on unique index) ---
+      try {
+        await Like.create({
+          user: userId,
+          [fieldKey]: contentId,
+          contentId,
+          contentType,
+          type: reaction
+        });
 
-      const incField = reaction === LIKE_TYPES.LIKE ? 'likesCount' : 'dislikesCount';
-      const updated = await Model.findByIdAndUpdate(
-        contentId,
-        { $inc: { [incField]: 1 } },
-        { new: true }
-      );
+        const incField = reaction === LIKE_TYPES.LIKE ? 'likesCount' : 'dislikesCount';
+        const updated = await Model.findByIdAndUpdate(
+          contentId,
+          { $inc: { [incField]: 1 } },
+          { new: true }
+        );
 
-      currentReaction = reaction;
-      action = 'added';
-      doc.likesCount = updated.likesCount;
-      doc.dislikesCount = updated.dislikesCount;
+        currentReaction = reaction;
+        action = 'added';
+        doc.likesCount = updated.likesCount;
+        doc.dislikesCount = updated.dislikesCount;
+      } catch (dupErr) {
+        if (dupErr.code === 11000) {
+          // Concurrent duplicate reaction request arrived simultaneously; read authoritative state cleanly
+          const freshExisting = await Like.findOne({
+            user: userId,
+            $or: [{ [fieldKey]: contentId }, { contentId, contentType }]
+          }).lean();
+          const freshDoc = await Model.findById(contentId).lean();
+          return res.status(200).json(
+            ApiResponse.success(
+              {
+                action: 'unchanged',
+                userReaction: freshExisting?.type || reaction,
+                reaction: freshExisting?.type || reaction,
+                likesCount: freshDoc?.likesCount ?? doc.likesCount,
+                dislikesCount: freshDoc?.dislikesCount ?? doc.dislikesCount
+              },
+              'Reaction synchronized.'
+            )
+          );
+        }
+        throw dupErr;
+      }
 
       if (doc.channel && (contentType === 'Video' || contentType === 'Short')) {
         recordEvent({
@@ -198,7 +233,18 @@ const setReaction = async (req, res, next) => {
         const notifType =
           contentType === 'Short'
             ? NOTIFICATION_TYPES.SHORT_LIKE
+            : contentType === 'Comment'
+            ? NOTIFICATION_TYPES.COMMENT_LIKE
             : NOTIFICATION_TYPES.VIDEO_LIKE;
+
+        const notifLink =
+          contentType === 'Comment'
+            ? doc.contentType === 'Short'
+              ? `/shorts/${doc.short || doc.contentId}?commentId=${contentId}`
+              : `/watch/${doc.video || doc.contentId}?commentId=${contentId}`
+            : contentType === 'Short'
+            ? `/shorts/${contentId}`
+            : `/watch/${contentId}`;
 
         createNotification({
           recipient: ownerId,
@@ -206,22 +252,33 @@ const setReaction = async (req, res, next) => {
           type: notifType,
           contentType,
           contentId,
-          video: contentType === 'Video' ? contentId : null,
-          short: contentType === 'Short' ? contentId : null,
+          video: contentType === 'Video' ? contentId : doc.video || null,
+          short: contentType === 'Short' ? contentId : doc.short || null,
           comment: contentType === 'Comment' ? contentId : null,
           message: `${req.user.name || req.user.username} liked your ${contentType.toLowerCase()}`,
-          link: contentType === 'Short' ? `/shorts/${contentId}` : `/watch/${contentId}`
+          link: notifLink
         });
       }
     }
 
-    // Broadcast live reaction update to room
-    emitToContent(`${contentType}:${contentId}`, 'reaction_updated', {
+    const reactionPayload = {
       contentId,
       contentType,
       likesCount: doc.likesCount,
       dislikesCount: doc.dislikesCount
-    });
+    };
+
+    // Broadcast live reaction update to room
+    emitToContent(`${contentType}:${contentId}`, 'reaction_updated', reactionPayload);
+    if (contentType === 'Comment' && (doc.video || doc.short || doc.contentId)) {
+      const parentType = doc.contentType || (doc.short ? 'Short' : 'Video');
+      const parentId = doc.contentId || doc.video || doc.short;
+      emitToContent(`${parentType}:${parentId}`, 'comment_reaction_updated', {
+        commentId: contentId,
+        likesCount: doc.likesCount,
+        dislikesCount: doc.dislikesCount
+      });
+    }
 
     return res.status(200).json(
       ApiResponse.success(

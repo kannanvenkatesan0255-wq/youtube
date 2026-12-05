@@ -408,13 +408,14 @@ async function runTestSuite() {
     const t20 = await client.delete(`/comments/${commentB._id}`, { headers: headersC });
     report(20, 'Non-owner cannot delete comment (403 Forbidden)', t20.status === 403);
 
-    // Test 21: User B deletes their top-level comment (cascade delete of replies)
+    // Test 21: User B deletes their top-level comment (soft deletes parent while preserving existing replies)
     const t21 = await client.delete(`/comments/${commentB._id}`, { headers: headersB });
+    const deletedParentDoc = await Comment.findById(commentB._id);
     const checkReplies = await Comment.find({ parentComment: commentB._id });
     report(
       21,
-      'Author deletes top-level comment (cascades deletion of all child replies)',
-      t21.status === 200 && checkReplies.length === 0
+      'Author deletes top-level comment (soft-deletes parent and preserves child replies)',
+      t21.status === 200 && Boolean(deletedParentDoc?.isDeleted) && checkReplies.length >= 2
     );
 
     // ==============================================================

@@ -6,6 +6,7 @@
 const USER_ROLES = Object.freeze({
   USER: 'user',
   CREATOR: 'creator',
+  MODERATOR: 'moderator',
   ADMIN: 'admin',
   SUPER_ADMIN: 'super_admin'
 });
@@ -20,7 +21,10 @@ const ACCOUNT_STATUS = Object.freeze({
 const REPORT_REASONS = Object.freeze([
   'spam',
   'harassment',
+  'offensive',
   'hate',
+  'threatening',
+  'misleading_links',
   'impersonation',
   'copyright',
   'inappropriate',
@@ -33,11 +37,13 @@ const REPORT_STATUS = Object.freeze({
   UNDER_REVIEW: 'under_review',
   RESOLVED: 'resolved',
   REJECTED: 'rejected',
+  DISMISSED: 'dismissed',
   ESCALATED: 'escalated'
 });
 
 const MODERATION_ACTIONS = Object.freeze({
   NONE: 'none',
+  APPROVED: 'approved',
   WARNING: 'warning',
   RESTRICTED: 'restricted',
   REMOVED: 'removed',
@@ -55,16 +61,20 @@ const AUDIT_ACTIONS = Object.freeze({
   USER_SUSPEND: 'user_suspend',
   USER_RESTORE: 'user_restore',
   USER_BAN: 'user_ban',
+  USER_WARN: 'user_warn',
+  USER_RESTRICT: 'user_restrict',
   USER_ROLE_CHANGE: 'user_role_change',
   CHANNEL_SUSPEND: 'channel_suspend',
   CHANNEL_RESTORE: 'channel_restore',
   VIDEO_MODERATE: 'video_moderate',
   SHORT_MODERATE: 'short_moderate',
   COMMENT_MODERATE: 'comment_moderate',
+  COMMENT_APPROVE: 'comment_approve',
   REPORT_RESOLVE: 'report_resolve',
   REPORT_REJECT: 'report_reject',
   REPORT_ESCALATE: 'report_escalate',
   SETTINGS_UPDATE: 'settings_update',
+  MODERATION_SETTINGS_UPDATE: 'moderation_settings_update',
   ANNOUNCEMENT_CREATE: 'announcement_create',
   ANNOUNCEMENT_UPDATE: 'announcement_update',
   ANNOUNCEMENT_DELETE: 'announcement_delete'
@@ -128,10 +138,49 @@ const NOTIFICATION_TYPES = Object.freeze({
   NEW_SHORT: 'new_short',
   NEW_COMMENT: 'new_comment',
   COMMENT_REPLY: 'comment_reply',
+  COMMENT_MENTION: 'comment_mention',
+  COMMENT_LIKE: 'comment_like',
+  MODERATION_WARNING: 'moderation_warning',
   NEW_SUBSCRIBER: 'new_subscriber',
   VIDEO_LIKE: 'video_like',
   SHORT_LIKE: 'short_like',
   SYSTEM: 'system'
+});
+
+const SUPPORTED_LANGUAGES = Object.freeze([
+  { code: 'en', name: 'English', nativeName: 'English' },
+  { code: 'ta', name: 'Tamil', nativeName: 'தமிழ்' },
+  { code: 'hi', name: 'Hindi', nativeName: 'हिन्दी' },
+  { code: 'es', name: 'Spanish', nativeName: 'Español' },
+  { code: 'fr', name: 'French', nativeName: 'Français' },
+  { code: 'de', name: 'German', nativeName: 'Deutsch' },
+  { code: 'pt', name: 'Portuguese', nativeName: 'Português' },
+  { code: 'it', name: 'Italian', nativeName: 'Italiano' },
+  { code: 'ja', name: 'Japanese', nativeName: '日本語' },
+  { code: 'ko', name: 'Korean', nativeName: '한국어' },
+  { code: 'zh', name: 'Chinese', nativeName: '中文' },
+  { code: 'ar', name: 'Arabic', nativeName: 'العربية' },
+  { code: 'ru', name: 'Russian', nativeName: 'Русский' },
+  { code: 'te', name: 'Telugu', nativeName: 'తెలుగు' },
+  { code: 'ml', name: 'Malayalam', nativeName: 'മലയാളം' },
+  { code: 'kn', name: 'Kannada', nativeName: 'ಕನ್ನಡ' },
+  { code: 'bn', name: 'Bengali', nativeName: 'বাংলা' }
+]);
+
+const COMMENT_SORT_OPTIONS = Object.freeze({
+  NEWEST: 'newest',
+  OLDEST: 'oldest',
+  MOST_LIKED: 'most_liked',
+  MOST_RELEVANT: 'most_relevant',
+  TOP: 'top'
+});
+
+const COMMENT_CONFIG = Object.freeze({
+  DEFAULT_EDIT_WINDOW_MINUTES: 15,
+  DEFAULT_DELETE_WINDOW_MINUTES: 15,
+  MAX_COMMENT_LENGTH: 2000,
+  DUPLICATE_WINDOW_SECONDS: 300,
+  TRANSLATION_CACHE_TTL_DAYS: 30
 });
 
 const VIEW_TRACKING = Object.freeze({
@@ -162,6 +211,9 @@ module.exports = {
   VIDEO_CATEGORIES,
   LIKE_TYPES,
   NOTIFICATION_TYPES,
+  SUPPORTED_LANGUAGES,
+  COMMENT_SORT_OPTIONS,
+  COMMENT_CONFIG,
   VIEW_TRACKING,
   STREAMING_RESOLUTIONS
 };

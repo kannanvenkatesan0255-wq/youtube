@@ -24,8 +24,15 @@ export const AdminSettingsPage = () => {
     maxVideoUploadSizeMb: 500,
     maxShortUploadDurationSec: 60,
     allowedVideoFormats: ['mp4', 'mov', 'avi', 'mkv', 'webm'],
-    autoFlagThresholdReports: 5
+    autoFlagThresholdReports: 5,
+    commentEditLimitMinutes: 15,
+    commentDeleteLimitMinutes: 15,
+    captchaSuspiciousThreshold: 3,
+    profanityWordList: [],
+    blockedDomains: []
   });
+  const [profanityInput, setProfanityInput] = useState('');
+  const [blockedDomainsInput, setBlockedDomainsInput] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState(false);
@@ -37,6 +44,8 @@ export const AdminSettingsPage = () => {
     try {
       const res = await adminService.getPlatformSettings();
       if (res?.data) {
+        const list = res.data.profanityWordList || [];
+        const doms = res.data.blockedDomains || [];
         setSettings({
           allowNewRegistrations: res.data.allowNewRegistrations ?? true,
           maintenanceMode: res.data.maintenanceMode ?? false,
@@ -44,8 +53,15 @@ export const AdminSettingsPage = () => {
           maxVideoUploadSizeMb: res.data.maxVideoUploadSizeMb || 500,
           maxShortUploadDurationSec: res.data.maxShortUploadDurationSec || 60,
           allowedVideoFormats: res.data.allowedVideoFormats || ['mp4', 'mov', 'avi', 'mkv', 'webm'],
-          autoFlagThresholdReports: res.data.autoFlagThresholdReports || 5
+          autoFlagThresholdReports: res.data.autoFlagThresholdReports || 5,
+          commentEditLimitMinutes: res.data.commentEditLimitMinutes || 15,
+          commentDeleteLimitMinutes: res.data.commentDeleteLimitMinutes || 15,
+          captchaSuspiciousThreshold: res.data.captchaSuspiciousThreshold || 3,
+          profanityWordList: list,
+          blockedDomains: doms
         });
+        setProfanityInput(list.join(', '));
+        setBlockedDomainsInput(doms.join(', '));
       }
     } catch (err) {
       console.error('Failed to fetch settings', err);
@@ -66,7 +82,18 @@ export const AdminSettingsPage = () => {
     setSuccess(false);
 
     try {
-      await adminService.updatePlatformSettings(settings);
+      const payload = {
+        ...settings,
+        profanityWordList: profanityInput
+          .split(',')
+          .map((w) => w.trim())
+          .filter(Boolean),
+        blockedDomains: blockedDomainsInput
+          .split(',')
+          .map((d) => d.trim().toLowerCase())
+          .filter(Boolean)
+      };
+      await adminService.updatePlatformSettings(payload);
       setSuccess(true);
       setTimeout(() => setSuccess(false), 3000);
     } catch (err) {
@@ -228,6 +255,78 @@ export const AdminSettingsPage = () => {
               onChange={(e) => setSettings({ ...settings, autoFlagThresholdReports: Number(e.target.value) })}
               className="w-48 text-xs mt-1.5 p-2.5 rounded-xl bg-gray-50 dark:bg-neutral-900 border border-gray-200 dark:border-gray-800"
             />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-3 border-t border-gray-100 dark:border-gray-800">
+            <div>
+              <label className="text-xs font-semibold text-gray-700 dark:text-gray-300">
+                Comment Edit Time Limit (Minutes)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={1440}
+                value={settings.commentEditLimitMinutes}
+                onChange={(e) => setSettings({ ...settings, commentEditLimitMinutes: Number(e.target.value) })}
+                className="w-full text-xs mt-1 p-2.5 rounded-xl bg-gray-50 dark:bg-neutral-900 border border-gray-200 dark:border-gray-800"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-gray-700 dark:text-gray-300">
+                Comment Delete Window (Minutes)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={43200}
+                value={settings.commentDeleteLimitMinutes}
+                onChange={(e) => setSettings({ ...settings, commentDeleteLimitMinutes: Number(e.target.value) })}
+                className="w-full text-xs mt-1 p-2.5 rounded-xl bg-gray-50 dark:bg-neutral-900 border border-gray-200 dark:border-gray-800"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-gray-700 dark:text-gray-300">
+                CAPTCHA Trigger Threshold
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={settings.captchaSuspiciousThreshold}
+                onChange={(e) => setSettings({ ...settings, captchaSuspiciousThreshold: Number(e.target.value) })}
+                className="w-full text-xs mt-1 p-2.5 rounded-xl bg-gray-50 dark:bg-neutral-900 border border-gray-200 dark:border-gray-800"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-gray-100 dark:border-gray-800">
+            <div>
+              <label className="text-xs font-semibold text-gray-700 dark:text-gray-300">
+                Custom Multilingual Profanity Dictionary (Comma-separated)
+              </label>
+              <textarea
+                rows={3}
+                value={profanityInput}
+                onChange={(e) => setProfanityInput(e.target.value)}
+                placeholder="badword1, badword2, ..."
+                className="w-full text-xs mt-1 p-2.5 rounded-xl bg-gray-50 dark:bg-neutral-900 border border-gray-200 dark:border-gray-800"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-gray-700 dark:text-gray-300">
+                Blocked Malicious Link Domains (Comma-separated)
+              </label>
+              <textarea
+                rows={3}
+                value={blockedDomainsInput}
+                onChange={(e) => setBlockedDomainsInput(e.target.value)}
+                placeholder="evil-phishing.com, scam-site.xyz"
+                className="w-full text-xs mt-1 p-2.5 rounded-xl bg-gray-50 dark:bg-neutral-900 border border-gray-200 dark:border-gray-800"
+              />
+            </div>
           </div>
         </div>
 

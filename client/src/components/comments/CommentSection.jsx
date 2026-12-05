@@ -1,25 +1,41 @@
+/**
+ * VidTube CommentSection
+ * Handles multilingual comments, backend sorting (most_relevant, most_liked, newest, oldest),
+ * deduplicated pagination, real-time Socket.IO events + refresh fallback, and language preferences.
+ */
 import React, { useState, useEffect, useCallback } from 'react';
-import { MessageSquare, ArrowUpDown, ChevronDown, Loader2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import {
+  MessageSquare,
+  ArrowUpDown,
+  ChevronDown,
+  Loader2,
+  RefreshCw,
+  Languages
+} from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import commentService from '../../services/commentService';
 import socketService from '../../services/socketService';
 import CommentInput from './CommentInput';
 import CommentItem from './CommentItem';
 
-/**
- * VidTube CommentSection
- * Handles top-level comments, sorting (top vs newest), pagination, and real-time updates.
- */
+const SORT_OPTIONS = [
+  { value: 'most_relevant', label: 'Most relevant' },
+  { value: 'most_liked', label: 'Most liked' },
+  { value: 'newest', label: 'Newest first' },
+  { value: 'oldest', label: 'Oldest first' }
+];
+
 export default function CommentSection({
   contentType = 'Video',
   contentId,
-  commentsCount = 0,
+  commentsCount = 0
 }) {
   const { user, isAuthenticated } = useAuth();
 
   const [comments, setComments] = useState([]);
   const [totalComments, setTotalComments] = useState(commentsCount);
-  const [sort, setSort] = useState('newest'); // 'newest' | 'top'
+  const [sort, setSort] = useState('most_relevant');
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [page, setPage] = useState(1);
@@ -27,14 +43,33 @@ export default function CommentSection({
   const [isSortOpen, setIsSortOpen] = useState(false);
   const [error, setError] = useState(null);
 
-  // Sync initial comments count from prop if updated
+  // Language configuration from backend
+  const [supportedLanguages, setSupportedLanguages] = useState([]);
+  const [defaultLanguage, setDefaultLanguage] = useState('en');
+
   useEffect(() => {
     if (commentsCount !== undefined && commentsCount !== null) {
       setTotalComments(commentsCount);
     }
   }, [commentsCount]);
 
-  // Fetch comments
+  useEffect(() => {
+    let isMounted = true;
+    commentService
+      .getLanguagesConfig()
+      .then((res) => {
+        if (!isMounted) return;
+        const cfg = res?.data;
+        if (cfg?.languages) setSupportedLanguages(cfg.languages);
+        if (cfg?.defaultLanguage) setDefaultLanguage(cfg.defaultLanguage);
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  // Fetch comments (prevents duplicate IDs across pages)
   const fetchComments = useCallback(
     async (pageNum = 1, append = false, currentSort = sort) => {
       if (!contentId) return;
@@ -46,13 +81,17 @@ export default function CommentSection({
         const res = await commentService.getComments(contentType, contentId, {
           page: pageNum,
           limit: 20,
-          sort: currentSort,
+          sort: currentSort
         });
 
         const newItems = res?.data?.comments || [];
         const pagination = res?.data?.pagination || {};
 
-        setComments((prev) => (append ? [...prev, ...newItems] : newItems));
+        setComments((prev) => {
+          if (!append) return newItems;
+          const seen = new Set(prev.map((c) => c._id));
+          return [...prev, ...newItems.filter((c) => !seen.has(c._id))];
+        });
         setPage(pagination.page || pageNum);
         setHasMore((pagination.page || pageNum) < (pagination.pages || 1));
         if (pagination.total !== undefined) {
@@ -69,86 +108,146 @@ export default function CommentSection({
     [contentType, contentId, sort]
   );
 
-  // Initial fetch and sort change
   useEffect(() => {
     fetchComments(1, false, sort);
   }, [fetchComments, sort]);
 
-  // Real-time socket room subscription
+  // Real-time Socket.IO room subscriptions (with polling fallback if disconnected)
   useEffect(() => {
     if (!contentId) return;
 
-    // Join room
+    const token = localStorage.getItem('vidtube_token') || localStorage.getItem('token');
+    socketService.connect(token);
     socketService.joinContentRoom(contentType, contentId);
 
-    // Listen for live comments added
-    const handleLiveComment = (newComment) => {
-      if (newComment && (!newComment.parentComment)) {
-        // Prepend if not already present
+    const offAdded = socketService.onCommentAdded((newComment) => {
+      if (newComment && !newComment.parentComment) {
         setComments((prev) => {
           if (prev.some((c) => c._id === newComment._id)) return prev;
           return [newComment, ...prev];
         });
         setTotalComments((prev) => prev + 1);
       }
-    };
+    });
 
-    socketService.onCommentAdded(handleLiveComment);
+    const offUpdated = socketService.onCommentUpdated((updated) => {
+      if (!updated?._id) return;
+      setComments((prev) =>
+        prev.map((c) => (c._id === updated._id ? { ...c, ...updated } : c))
+      );
+    });
+
+    const offDeleted = socketService.onCommentDeleted((payload) => {
+      if (!payload?.commentId) return;
+      if (payload.softDeletedWithReplies) {
+        setComments((prev) =>
+          prev.map((c) =>
+            c._id === payload.commentId
+              ? {
+                  ...c,
+                  isDeleted: true,
+                  content: payload.placeholder || 'This comment has been deleted.',
+                  text: payload.placeholder || 'This comment has been deleted.',
+                  user: null,
+                  channel: null,
+                  canEdit: false,
+                  canDelete: false
+                }
+              : c
+          )
+        );
+      } else if (!payload.parentComment) {
+        setComments((prev) => prev.filter((c) => c._id !== payload.commentId));
+        setTotalComments((prev) => Math.max(0, prev - 1));
+      }
+    });
+
+    const offReaction = socketService.onCommentReactionUpdated((payload) => {
+      if (!payload?.commentId) return;
+      setComments((prev) =>
+        prev.map((c) =>
+          c._id === payload.commentId
+            ? { ...c, likesCount: payload.likesCount, dislikesCount: payload.dislikesCount }
+            : c
+        )
+      );
+    });
+
+    const offModerated = socketService.onCommentModerated((payload) => {
+      if (!payload?.commentId) return;
+      setComments((prev) =>
+        prev.flatMap((c) => {
+          if (c._id !== payload.commentId) return [c];
+          if (payload.isRemovedByModerator && (c.repliesCount || 0) === 0) {
+            return [];
+          }
+          return [
+            {
+              ...c,
+              moderationStatus: payload.moderationStatus,
+              isRemovedByModerator: payload.isRemovedByModerator,
+              content: payload.isRemovedByModerator
+                ? '[This comment was removed by a moderator.]'
+                : c.content
+            }
+          ];
+        })
+      );
+    });
 
     return () => {
       socketService.leaveContentRoom(contentType, contentId);
-      socketService.offCommentAdded();
+      offAdded?.();
+      offUpdated?.();
+      offDeleted?.();
+      offReaction?.();
+      offModerated?.();
     };
   }, [contentType, contentId]);
 
-  // Handle new top-level comment submit
-  const handleCreateComment = async (text) => {
-    try {
-      const res = await commentService.createComment(contentType, contentId, text);
-      const created = res?.data?.comment;
-      if (created) {
-        setComments((prev) => [created, ...prev]);
-        setTotalComments((prev) => prev + 1);
-      }
-      return created;
-    } catch (err) {
-      console.error('Failed to post comment:', err);
-      throw err;
+  const handleCreateComment = async (text, extraPayload = {}) => {
+    const res = await commentService.createComment(contentType, contentId, {
+      text,
+      ...extraPayload
+    });
+    const created = res?.data?.comment || res?.data;
+    if (created) {
+      setComments((prev) => {
+        if (prev.some((c) => c._id === created._id)) return prev;
+        return [created, ...prev];
+      });
+      setTotalComments((prev) => prev + 1);
     }
+    return created;
   };
 
-  // Handle comment delete (cascade count decrement)
   const handleDeleteComment = (commentId) => {
-    const deleted = comments.find((c) => c._id === commentId);
-    const countToDecrement = 1 + (deleted?.repliesCount || 0);
-
     setComments((prev) => prev.filter((c) => c._id !== commentId));
-    setTotalComments((prev) => Math.max(0, prev - countToDecrement));
+    setTotalComments((prev) => Math.max(0, prev - 1));
   };
 
-  // Handle comment update
   const handleUpdateComment = (updatedComment) => {
     setComments((prev) =>
       prev.map((c) => (c._id === updatedComment._id ? { ...c, ...updatedComment } : c))
     );
   };
 
-  // Handle sort select
   const handleSortChange = (newSort) => {
-    if (sort === newSort) {
-      setIsSortOpen(false);
-      return;
-    }
-    setSort(newSort);
     setIsSortOpen(false);
+    if (sort !== newSort) {
+      setSort(newSort);
+    }
   };
 
+  const activeSortLabel = SORT_OPTIONS.find((s) => s.value === sort)?.label || 'Most relevant';
+  const activeLangCode = (user?.preferredLanguage || defaultLanguage || 'en').toUpperCase();
+
   return (
-    <div className="w-full mt-6 pt-6 border-t border-border/40">
-      {/* Header: Total Comments & Sort By */}
-      <div className="flex items-center justify-between mb-6">
-        <div className="flex items-center gap-6">
-          <h2 className="text-xl font-bold text-foreground">
+    <div className="w-full mt-6 pt-6 border-t border-neutral-200 dark:border-neutral-800">
+      {/* Header: Total Comments, Sort By & Preferred Language Link */}
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+        <div className="flex items-center gap-4 sm:gap-6 flex-wrap">
+          <h2 className="text-lg sm:text-xl font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
             {Number(totalComments || 0).toLocaleString()} Comments
           </h2>
 
@@ -156,37 +255,63 @@ export default function CommentSection({
           <div className="relative">
             <button
               type="button"
-              onClick={() => setIsSortOpen(!isSortOpen)}
-              className="flex items-center gap-2 text-sm font-medium text-foreground hover:text-foreground/80 py-1 px-2 rounded-lg hover:bg-muted/50 transition-colors"
+              onClick={() => setIsSortOpen((prev) => !prev)}
+              aria-haspopup="listbox"
+              aria-expanded={isSortOpen}
+              className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] py-1.5 px-2.5 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
             >
               <ArrowUpDown className="w-4 h-4" />
-              <span>{sort === 'top' ? 'Top comments' : 'Newest first'}</span>
-              <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
+              <span>{activeSortLabel}</span>
+              <ChevronDown className="w-3.5 h-3.5 text-neutral-500" />
             </button>
 
             {isSortOpen && (
-              <div className="absolute left-0 mt-2 w-44 rounded-xl border border-border bg-card shadow-xl z-20 py-1.5 animate-in fade-in zoom-in-95">
-                <button
-                  type="button"
-                  onClick={() => handleSortChange('top')}
-                  className={`w-full text-left px-4 py-2.5 text-sm hover:bg-muted transition-colors ${
-                    sort === 'top' ? 'font-semibold text-primary' : 'text-foreground'
-                  }`}
-                >
-                  Top comments
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSortChange('newest')}
-                  className={`w-full text-left px-4 py-2.5 text-sm hover:bg-muted transition-colors ${
-                    sort === 'newest' ? 'font-semibold text-primary' : 'text-foreground'
-                  }`}
-                >
-                  Newest first
-                </button>
+              <div
+                role="listbox"
+                aria-label="Sort comments"
+                className="absolute left-0 mt-1.5 w-48 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#242424] shadow-xl z-20 py-1.5"
+              >
+                {SORT_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="option"
+                    aria-selected={sort === opt.value}
+                    onClick={() => handleSortChange(opt.value)}
+                    className={`w-full text-left px-4 py-2 text-xs sm:text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors ${
+                      sort === opt.value
+                        ? 'font-bold text-[#FF0033]'
+                        : 'text-[#0f0f0f] dark:text-[#f1f1f1]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
             )}
           </div>
+        </div>
+
+        <div className="flex items-center gap-2 text-xs text-neutral-500">
+          {isAuthenticated && (
+            <Link
+              to="/profile"
+              title="Change preferred translation language"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-300 transition"
+            >
+              <Languages className="w-3.5 h-3.5" />
+              <span>Translate lang: {activeLangCode}</span>
+            </Link>
+          )}
+          <button
+            type="button"
+            onClick={() => fetchComments(1, false, sort)}
+            aria-label="Refresh comments"
+            title="Refresh comments"
+            className="p-1.5 rounded-full hover:bg-neutral-100 dark:hover:bg-neutral-800 transition"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          </button>
         </div>
       </div>
 
@@ -194,18 +319,19 @@ export default function CommentSection({
       <div className="mb-8">
         <CommentInput
           onSubmit={handleCreateComment}
-          placeholder="Add a comment..."
+          placeholder="Add a comment... Use @ to mention someone"
           autoFocus={false}
         />
       </div>
 
       {/* Error Banner */}
       {error && (
-        <div className="p-3 mb-4 rounded-xl bg-destructive/10 text-destructive text-sm flex items-center justify-between">
+        <div className="p-3 mb-4 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-red-600 dark:text-red-400 text-xs sm:text-sm flex items-center justify-between">
           <span>{error}</span>
           <button
+            type="button"
             onClick={() => fetchComments(1, false, sort)}
-            className="font-medium underline hover:text-destructive/80"
+            className="font-semibold underline hover:opacity-80"
           >
             Retry
           </button>
@@ -217,21 +343,21 @@ export default function CommentSection({
         <div className="space-y-6 animate-pulse">
           {[...Array(4)].map((_, i) => (
             <div key={i} className="flex gap-4">
-              <div className="w-10 h-10 rounded-full bg-muted flex-shrink-0" />
+              <div className="w-10 h-10 rounded-full bg-neutral-200 dark:bg-neutral-800 flex-shrink-0" />
               <div className="flex-1 space-y-2">
-                <div className="h-4 bg-muted rounded w-1/4" />
-                <div className="h-4 bg-muted rounded w-3/4" />
-                <div className="h-3 bg-muted rounded w-1/6" />
+                <div className="h-4 bg-neutral-200 dark:bg-neutral-800 rounded w-1/4" />
+                <div className="h-4 bg-neutral-200 dark:bg-neutral-800 rounded w-3/4" />
+                <div className="h-3 bg-neutral-200 dark:bg-neutral-800 rounded w-1/6" />
               </div>
             </div>
           ))}
         </div>
       ) : comments.length === 0 ? (
-        <div className="text-center py-12 px-4 rounded-2xl border border-dashed border-border/50 bg-muted/20">
-          <MessageSquare className="w-10 h-10 text-muted-foreground mx-auto mb-3 opacity-50" />
-          <h3 className="font-semibold text-foreground mb-1">No comments yet</h3>
-          <p className="text-sm text-muted-foreground">
-            Be the first to share what you think!
+        <div className="text-center py-12 px-4 rounded-2xl border border-dashed border-neutral-300 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/40">
+          <MessageSquare className="w-10 h-10 text-neutral-400 mx-auto mb-3 opacity-60" />
+          <h3 className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] mb-1">No comments yet</h3>
+          <p className="text-xs sm:text-sm text-neutral-500">
+            Be the first to share what you think in any language!
           </p>
         </div>
       ) : (
@@ -242,8 +368,10 @@ export default function CommentSection({
               comment={comment}
               contentType={contentType}
               contentId={contentId}
-              onDelete={handleDeleteComment}
-              onUpdate={handleUpdateComment}
+              defaultLanguage={defaultLanguage}
+              supportedLanguages={supportedLanguages}
+              onCommentDeleted={handleDeleteComment}
+              onCommentUpdated={handleUpdateComment}
             />
           ))}
 
@@ -254,11 +382,11 @@ export default function CommentSection({
                 type="button"
                 onClick={() => fetchComments(page + 1, true, sort)}
                 disabled={loadingMore}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full border border-border hover:bg-muted text-sm font-semibold text-foreground transition-colors disabled:opacity-50"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full border border-neutral-300 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-xs sm:text-sm font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] transition-colors disabled:opacity-50"
               >
                 {loadingMore ? (
                   <>
-                    <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
+                    <Loader2 className="w-4 h-4 animate-spin text-neutral-500" />
                     <span>Loading more comments...</span>
                   </>
                 ) : (

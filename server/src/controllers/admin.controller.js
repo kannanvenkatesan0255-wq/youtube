@@ -119,10 +119,28 @@ const getComments = async (req, res, next) => {
   }
 };
 
+const getCommentModerationDetail = async (req, res, next) => {
+  try {
+    const data = await adminService.getCommentModerationDetail(req.params.commentId);
+    return res.status(200).json(ApiResponse.success(data, 'Comment moderation details retrieved.'));
+  } catch (error) {
+    next(error);
+  }
+};
+
 const moderateComment = async (req, res, next) => {
   try {
     const result = await adminService.moderateComment(req.user, req.params.commentId, req.body, req);
     return res.status(200).json(ApiResponse.success(result, 'Comment moderation applied successfully.'));
+  } catch (error) {
+    next(error);
+  }
+};
+
+const restrictUserCommenting = async (req, res, next) => {
+  try {
+    const result = await adminService.restrictUserCommenting(req.user, req.params.userId, req.body, req);
+    return res.status(200).json(ApiResponse.success(result, 'User commenting restriction updated.'));
   } catch (error) {
     next(error);
   }
@@ -136,6 +154,28 @@ const submitReport = async (req, res, next) => {
       ...req.body
     });
     return res.status(201).json(ApiResponse.created(report, 'Report submitted successfully. Our moderation team will review it.'));
+  } catch (error) {
+    next(error);
+  }
+};
+
+const appendReportDetails = async (req, res, next) => {
+  try {
+    const report = await adminService.appendToExistingReport({
+      reporterId: req.user._id,
+      contentId: req.params.contentId,
+      description: req.body.description
+    });
+    return res.status(200).json(ApiResponse.success(report, 'Additional details appended to your existing report.'));
+  } catch (error) {
+    next(error);
+  }
+};
+
+const getModerationRecords = async (req, res, next) => {
+  try {
+    const data = await adminService.getModerationRecords(req.query);
+    return res.status(200).json(ApiResponse.success(data, 'Moderation records retrieved.'));
   } catch (error) {
     next(error);
   }
@@ -266,12 +306,16 @@ module.exports = {
   getShorts,
   moderateShort,
   getComments,
+  getCommentModerationDetail,
   moderateComment,
+  restrictUserCommenting,
   submitReport,
+  appendReportDetails,
   getReports,
   getReportById,
   resolveReport,
   getAuditLogs,
+  getModerationRecords,
   getPlatformAnalytics,
   getPlatformSettings,
   updatePlatformSettings,

@@ -73,6 +73,15 @@ const reportSchema = new mongoose.Schema(
       ref: 'User',
       default: null
     },
+    assignedModerator: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
+    },
+    reportUpdatesCount: {
+      type: Number,
+      default: 0
+    },
     resolutionNotes: {
       type: String,
       default: '',

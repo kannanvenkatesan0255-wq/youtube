@@ -31,7 +31,14 @@ const getProfile = async (req, res, next) => {
  */
 const updateProfile = async (req, res, next) => {
   try {
-    const { name, username } = req.body;
+    const {
+      name,
+      username,
+      preferredLanguage,
+      publicLocation,
+      showLocationPublicly,
+      notificationPreferences
+    } = req.body;
     const user = await User.findById(req.user._id);
 
     if (!user) {
@@ -49,6 +56,35 @@ const updateProfile = async (req, res, next) => {
 
     if (name) {
       user.name = name;
+    }
+
+    if (preferredLanguage !== undefined) {
+      user.preferredLanguage = preferredLanguage;
+    }
+
+    if (publicLocation !== undefined) {
+      user.publicLocation = publicLocation;
+    }
+
+    if (showLocationPublicly !== undefined) {
+      user.showLocationPublicly = showLocationPublicly;
+    }
+
+    if (notificationPreferences && typeof notificationPreferences === 'object') {
+      user.notificationPreferences = {
+        commentReplies:
+          typeof notificationPreferences.commentReplies === 'boolean'
+            ? notificationPreferences.commentReplies
+            : user.notificationPreferences?.commentReplies ?? true,
+        commentMentions:
+          typeof notificationPreferences.commentMentions === 'boolean'
+            ? notificationPreferences.commentMentions
+            : user.notificationPreferences?.commentMentions ?? true,
+        commentLikes:
+          typeof notificationPreferences.commentLikes === 'boolean'
+            ? notificationPreferences.commentLikes
+            : user.notificationPreferences?.commentLikes ?? true
+      };
     }
 
     await user.save();

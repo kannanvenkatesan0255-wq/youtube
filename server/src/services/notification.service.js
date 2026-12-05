@@ -4,6 +4,7 @@
  * Handles persistent notification creation, unread counting, and real-time socket delivery
  */
 const Notification = require('../models/Notification');
+const User = require('../models/User');
 const { NOTIFICATION_TYPES } = require('../constants/appConstants');
 const { emitToUser } = require('./socket.service');
 const { logger } = require('../utils/logger');
@@ -31,6 +32,16 @@ const createNotification = async ({
     if (sender && recipient.toString() === sender.toString()) {
       return null;
     }
+
+    // Respect user's notification preferences where applicable
+    const recipientUser = await User.findById(recipient).select('notificationPreferences accountStatus').lean();
+    if (!recipientUser || recipientUser.accountStatus !== 'active') {
+      return null;
+    }
+    const prefs = recipientUser.notificationPreferences || {};
+    if (type === NOTIFICATION_TYPES.COMMENT_REPLY && prefs.commentReplies === false) return null;
+    if (type === NOTIFICATION_TYPES.COMMENT_MENTION && prefs.commentMentions === false) return null;
+    if (type === NOTIFICATION_TYPES.COMMENT_LIKE && prefs.commentLikes === false) return null;
 
     const newNotification = await Notification.create({
       recipient,

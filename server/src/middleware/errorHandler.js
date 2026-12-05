@@ -25,7 +25,9 @@ const errorHandler = (err, req, res, next) => {
     success: false,
     statusCode: error.statusCode,
     message: error.message,
-    errors: error.errors || []
+    errors: error.errors || [],
+    ...(error.code ? { code: error.code } : {}),
+    ...(error.meta ? { meta: error.meta, data: error.meta } : {})
   };
 
   // Include stack trace only in development

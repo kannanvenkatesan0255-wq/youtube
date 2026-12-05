@@ -49,6 +49,38 @@ const platformSettingSchema = new mongoose.Schema(
       type: Boolean,
       default: false
     },
+    commentEditLimitMinutes: {
+      type: Number,
+      default: 15,
+      min: 1,
+      max: 1440
+    },
+    commentDeleteLimitMinutes: {
+      type: Number,
+      default: 15,
+      min: 1,
+      max: 43200
+    },
+    profanityWordList: {
+      type: [String],
+      default: []
+    },
+    blockedDomains: {
+      type: [String],
+      default: []
+    },
+    spamAutoBlockThreshold: {
+      type: Number,
+      default: 70,
+      min: 20,
+      max: 100
+    },
+    captchaSuspiciousThreshold: {
+      type: Number,
+      default: 3,
+      min: 1,
+      max: 20
+    },
     updatedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

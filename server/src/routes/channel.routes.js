@@ -12,6 +12,7 @@ const {
 const { validateChannelIdParam } = require('../validators/subscription.validator');
 const { requireAuth, optionalAuth } = require('../middleware/auth.middleware');
 const Channel = require('../models/Channel');
+const Video = require('../models/Video');
 const { ApiError } = require('../utils/apiError');
 const { ApiResponse } = require('../utils/apiResponse');
 
@@ -52,16 +53,42 @@ router.get('/:channelId', async (req, res, next) => {
     let channel;
 
     if (channelId.startsWith('@')) {
-      channel = await Channel.findOne({ handle: channelId.toLowerCase() }).populate('owner', 'name username avatar');
+      channel = await Channel.findOne({ handle: channelId.toLowerCase() })
+        .populate('owner', 'name username avatar publicLocation showLocationPublicly');
     } else {
-      channel = await Channel.findById(channelId).populate('owner', 'name username avatar');
+      channel = await Channel.findById(channelId)
+        .populate('owner', 'name username avatar publicLocation showLocationPublicly');
     }
 
     if (!channel) {
       return next(new ApiError(404, 'Channel not found.'));
     }
 
-    return res.status(200).json(ApiResponse.success(channel));
+    const videos = await Video.find({
+      channel: channel._id,
+      visibility: 'public',
+      processingStatus: 'ready',
+      moderationStatus: { $ne: 'removed' }
+    })
+      .sort({ createdAt: -1 })
+      .limit(24)
+      .lean();
+
+    const channelObj = channel.toObject();
+    if (channelObj.owner) {
+      channelObj.owner = {
+        _id: channelObj.owner._id,
+        name: channelObj.owner.name,
+        username: channelObj.owner.username,
+        avatar: channelObj.owner.avatar,
+        publicLocation:
+          channelObj.owner.showLocationPublicly === true && channelObj.owner.publicLocation
+            ? channelObj.owner.publicLocation
+            : null
+      };
+    }
+
+    return res.status(200).json(ApiResponse.success({ ...channelObj, videos }));
   } catch (err) {
     next(err);
   }

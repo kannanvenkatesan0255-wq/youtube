@@ -15,7 +15,7 @@
   [![Cloudinary](https://img.shields.io/badge/Cloudinary-Signed%20Direct%20Storage-3448C5?logo=cloudinary&logoColor=white)](https://cloudinary.com/)
   [![HLS.js](https://img.shields.io/badge/HLS.js-Adaptive%20Bitrate-FF9900)](https://github.com/video-dev/hls.js)
   [![JWT](https://img.shields.io/badge/Auth-JWT%20%2B%20bcrypt-000000?logo=json-web-tokens&logoColor=white)](https://jwt.io/)
-  [![Tests](https://img.shields.io/badge/Tests-352%20Passed%20%2F%200%20Failed-brightgreen)](server/src/tests)
+  [![Tests](https://img.shields.io/badge/Tests-394%20Passed%20%2F%200%20Failed-brightgreen)](server/src/tests)
 </div>
 
 ---
@@ -686,7 +686,19 @@ All 10 phase test suites verified simultaneously:
 | Phase 8: Creator Studio & Analytics | `src/tests/studio_analytics.test.js` | 83 | ✅ 83 Passed |
 | Phase 9: Admin Control Center | `src/tests/admin_moderation.test.js` | 66 | ✅ 66 Passed |
 | Phase 10: Master End-to-End Suite | `src/tests/production_e2e.test.js` | 33 | ✅ 33 Passed |
-| **Total Automated Tests** | **All Phase Suites** | **352** | **✅ 352 Passed / 0 Failed** |
+| Multilingual Commenting & Moderation | `src/tests/multilingual_comments_moderation.test.js` | 42 | ✅ 42 Passed |
+| **Total Automated Tests** | **All Phase Suites** | **394** | **✅ 394 Passed / 0 Failed** |
+
+---
+
+## 💬 Advanced Multilingual Commenting, Anti-Spam, Reporting & Moderation System
+
+An integrated upgrade across Video Watch Pages, Shorts Drawer, User Settings, Socket.IO, and the Admin Control Center:
+- **Multilingual Comments & Real Translation**: Automatic Unicode & lexical language detection (`en`, `ta`, `hi`, `es`, `fr`, `de`, etc.), user-configured `preferredLanguage`, SHA-256 MongoDB TTL translation cache, mention masking, and configurable Google / DeepL / LibreTranslate / MyMemory backend provider integration with **See Original** & Retry handling.
+- **Interactive Threading & Mentions**: Live `@username` autocomplete popup (keyboard/mouse/touch), email-safe mention parsing with deduplicated notifications, persistent like/dislike exclusivity with optimistic rollback, and soft-deleted parent placeholders (`"This comment has been deleted."`) preserving active replies.
+- **Anti-Spam, Profanity & Security**: Multilingual word-boundary + obfuscated leetspeak profanity filtering, URL shortener/XSS/executable link blocking, repetitive emoji & symbol flood guards, duplicate detection, 15-minute edit/delete enforcement with `409 EDIT_CONFLICT` concurrency locks, distributed MongoDB rate limits (`429 Retry-After`), and Cloudflare Turnstile / reCAPTCHA challenge verification.
+- **Moderation & Privacy**: Privacy-safe opt-in `publicLocation`, 7 predefined reporting reasons with duplicate protection, role-separated `moderator` vs `admin` access, full forensic context & edit-history inspector, temporary user commenting restrictions, and immutable audit/moderation logs.
+- **Verification**: Audited via **42 dedicated automated checkpoints** in [`server/src/tests/multilingual_comments_moderation.test.js`](server/src/tests/multilingual_comments_moderation.test.js) and documented in [`docs/COMMENTING_MODERATION_ARCHITECTURE.md`](docs/COMMENTING_MODERATION_ARCHITECTURE.md).
 
 ### 3. Frontend Bundle Size Optimization & Code-Splitting
 - **Dynamic Imports**: Converted all 30+ client pages in `client/src/routes/AppRoutes.jsx` to `React.lazy` wrapped with animated `<Suspense fallback={<PageFallback />}>`.

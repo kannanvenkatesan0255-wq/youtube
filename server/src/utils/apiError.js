@@ -3,16 +3,21 @@
  * VidTube Platform
  */
 class ApiError extends Error {
-  constructor(statusCode, message = 'Something went wrong', errors = [], stack = '') {
+  constructor(statusCode, message = 'Something went wrong', errors = [], codeOrStack = '', meta = null) {
     super(message);
     this.statusCode = statusCode;
-    this.data = null;
+    this.data = meta;
     this.message = message;
     this.success = false;
     this.errors = errors;
+    this.code = null;
+    this.meta = meta;
 
-    if (stack) {
-      this.stack = stack;
+    if (codeOrStack && typeof codeOrStack === 'string' && !codeOrStack.includes('\n')) {
+      this.code = codeOrStack;
+      Error.captureStackTrace(this, this.constructor);
+    } else if (codeOrStack) {
+      this.stack = codeOrStack;
     } else {
       Error.captureStackTrace(this, this.constructor);
     }

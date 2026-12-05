@@ -14,7 +14,11 @@ const AuditLog = require('../models/AuditLog');
 const PlatformSetting = require('../models/PlatformSetting');
 const Announcement = require('../models/Announcement');
 const AnalyticsEvent = require('../models/AnalyticsEvent');
+const CommentEditHistory = require('../models/CommentEditHistory');
+const ModerationRecord = require('../models/ModerationRecord');
 const { logAudit } = require('./audit.service');
+const { createNotification } = require('./notification.service');
+const { emitToContent } = require('./socket.service');
 const { ApiError } = require('../utils/apiError');
 const {
   USER_ROLES,
@@ -22,7 +26,8 @@ const {
   REPORT_STATUS,
   MODERATION_ACTIONS,
   MODERATION_STATUS,
-  AUDIT_ACTIONS
+  AUDIT_ACTIONS,
+  NOTIFICATION_TYPES
 } = require('../constants/appConstants');
 
 /**
@@ -525,15 +530,27 @@ const moderateShort = async (adminUser, shortId, { action, reason = '' }, req = 
 };
 
 /**
- * Comment Moderation: Get Comments Directory
+ * Comment Moderation: Get Comments Directory with Filters (Status, Flags, Reports, Type)
  */
-const getComments = async ({ page = 1, limit = 20, q = '', moderationStatus = '' }) => {
+const getComments = async ({
+  page = 1,
+  limit = 20,
+  q = '',
+  moderationStatus = '',
+  flag = '',
+  hasReports = '',
+  isReply = ''
+}) => {
   const parsedPage = Math.max(1, parseInt(page, 10) || 1);
   const parsedLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
   const skip = (parsedPage - 1) * parsedLimit;
 
   const filter = {};
   if (moderationStatus) filter.moderationStatus = moderationStatus;
+  if (flag) filter.moderationFlags = flag;
+  if (hasReports === 'true' || hasReports === true) filter.reportCount = { $gt: 0 };
+  if (isReply === 'true') filter.parentComment = { $ne: null };
+  if (isReply === 'false') filter.parentComment = null;
 
   if (q && q.trim()) {
     filter.content = new RegExp(q.trim().replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&'), 'i');
@@ -544,13 +561,18 @@ const getComments = async ({ page = 1, limit = 20, q = '', moderationStatus = ''
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(parsedLimit)
-      .populate('user', 'name username avatar email')
+      .populate('user', 'name username avatar email accountStatus warningCount commentRestrictedUntil')
       .populate('video', 'title')
       .populate('short', 'title')
+      .populate('parentComment', 'content user isDeleted')
       .populate('moderatedBy', 'name username')
       .lean(),
     Comment.countDocuments(filter)
   ]);
+
+  comments.forEach((c) => {
+    c.text = c.content;
+  });
 
   return {
     comments,
@@ -564,9 +586,59 @@ const getComments = async ({ page = 1, limit = 20, q = '', moderationStatus = ''
 };
 
 /**
- * Comment Moderation: Apply Moderation Action
+ * Comment Moderation: Get Complete Comment Context, Replies, Reports, Edit History & Moderation Records
  */
-const moderateComment = async (adminUser, commentId, { action, reason = '' }, req = null) => {
+const getCommentModerationDetail = async (commentId) => {
+  const comment = await Comment.findById(commentId)
+    .populate('user', 'name username avatar email accountStatus warningCount commentRestrictedUntil')
+    .populate('video', 'title')
+    .populate('short', 'title')
+    .populate('parentComment', 'content user isDeleted createdAt')
+    .populate('moderatedBy', 'name username role')
+    .lean();
+
+  if (!comment) {
+    throw new ApiError(404, 'Comment not found.');
+  }
+
+  const [replies, reports, editHistory, moderationRecords] = await Promise.all([
+    Comment.find({ parentComment: commentId })
+      .sort({ createdAt: 1 })
+      .populate('user', 'name username avatar accountStatus')
+      .lean(),
+    Report.find({ contentType: 'Comment', contentId: commentId })
+      .sort({ createdAt: -1 })
+      .populate('reporter', 'name username')
+      .populate('moderator', 'name username')
+      .lean(),
+    CommentEditHistory.find({ comment: commentId })
+      .sort({ version: -1 })
+      .populate('editor', 'name username')
+      .lean(),
+    ModerationRecord.find({ comment: commentId })
+      .sort({ createdAt: -1 })
+      .populate('moderator', 'name username role')
+      .lean()
+  ]);
+
+  return {
+    comment: { ...comment, text: comment.content },
+    replies: replies.map((r) => ({ ...r, text: r.content })),
+    reports,
+    editHistory,
+    moderationRecords
+  };
+};
+
+/**
+ * Comment Moderation: Apply Moderation Action (Approve, Remove, Restore, Restrict, Warn)
+ */
+const moderateComment = async (
+  adminUser,
+  commentId,
+  { action, reason = '', internalNotes = '', restrictHours = 0 },
+  req = null
+) => {
   const comment = await Comment.findById(commentId);
   if (!comment) {
     throw new ApiError(404, 'Comment not found.');
@@ -574,12 +646,21 @@ const moderateComment = async (adminUser, commentId, { action, reason = '' }, re
 
   const previousModerationStatus = comment.moderationStatus || MODERATION_STATUS.CLEAN;
   let newStatus = MODERATION_STATUS.CLEAN;
+  const normalizedAction = (action || '').toLowerCase();
 
-  if (action === MODERATION_ACTIONS.REMOVED) {
+  if (normalizedAction === MODERATION_ACTIONS.REMOVED || normalizedAction === 'remove') {
     newStatus = MODERATION_STATUS.REMOVED;
-  } else if (action === MODERATION_ACTIONS.RESTRICTED || action === MODERATION_ACTIONS.WARNING) {
+  } else if (normalizedAction === MODERATION_ACTIONS.RESTRICTED || normalizedAction === 'restrict') {
+    newStatus = MODERATION_STATUS.RESTRICTED;
+  } else if (normalizedAction === MODERATION_ACTIONS.WARNING || normalizedAction === 'flagged') {
     newStatus = MODERATION_STATUS.FLAGGED;
-  } else if (action === MODERATION_ACTIONS.RESTORED || action === MODERATION_ACTIONS.NONE) {
+  } else if (
+    normalizedAction === MODERATION_ACTIONS.RESTORED ||
+    normalizedAction === MODERATION_ACTIONS.APPROVED ||
+    normalizedAction === MODERATION_ACTIONS.NONE ||
+    normalizedAction === 'clean' ||
+    normalizedAction === 'approve'
+  ) {
     newStatus = MODERATION_STATUS.CLEAN;
   }
 
@@ -587,18 +668,87 @@ const moderateComment = async (adminUser, commentId, { action, reason = '' }, re
   comment.moderationReason = reason;
   comment.moderatedBy = adminUser._id;
   comment.moderatedAt = new Date();
-
   await comment.save();
 
-  await logAudit({
-    adminId: adminUser._id,
-    action: AUDIT_ACTIONS.COMMENT_MODERATE,
-    targetType: 'Comment',
-    targetId: commentId,
-    reason,
-    metadata: { action, previousModerationStatus, newModerationStatus: newStatus },
-    req
-  });
+  const auditAction =
+    normalizedAction === MODERATION_ACTIONS.APPROVED || normalizedAction === 'approve'
+      ? AUDIT_ACTIONS.COMMENT_APPROVE
+      : AUDIT_ACTIONS.COMMENT_MODERATE;
+
+  await Promise.all([
+    logAudit({
+      adminId: adminUser._id,
+      action: auditAction,
+      targetType: 'Comment',
+      targetId: commentId,
+      reason,
+      metadata: {
+        action: normalizedAction,
+        previousModerationStatus,
+        newModerationStatus: newStatus,
+        hasInternalNotes: Boolean(internalNotes)
+      },
+      req
+    }),
+    ModerationRecord.create({
+      targetType: 'Comment',
+      targetId: comment._id,
+      comment: comment._id,
+      user: comment.user,
+      actionType: `comment_${normalizedAction || 'moderate'}`,
+      previousStatus: previousModerationStatus,
+      newStatus,
+      reason,
+      source: 'manual',
+      moderator: adminUser._id,
+      internalNotes: (internalNotes || '').trim(),
+      metadata: { restrictHours }
+    })
+  ]);
+
+  // Issue user warning if action === 'warning'
+  if (normalizedAction === MODERATION_ACTIONS.WARNING && comment.user) {
+    await User.findByIdAndUpdate(comment.user, { $inc: { warningCount: 1 } });
+    createNotification({
+      recipient: comment.user,
+      sender: adminUser._id,
+      type: NOTIFICATION_TYPES.MODERATION_WARNING,
+      contentType: 'Comment',
+      contentId: comment._id,
+      comment: comment._id,
+      message: `Community Guidelines Warning on your comment${reason ? `: ${reason}` : '.'}`,
+      link: comment.contentType === 'Short' ? `/shorts/${comment.short || comment.contentId}` : `/watch/${comment.video || comment.contentId}`
+    });
+  }
+
+  // Apply temporary commenting restriction if requested (Administrators only or authorized actions)
+  if (Number(restrictHours) > 0 && comment.user) {
+    const until = new Date(Date.now() + Number(restrictHours) * 60 * 60 * 1000);
+    await User.findByIdAndUpdate(comment.user, {
+      commentRestrictedUntil: until,
+      commentRestrictionReason: reason || 'Repeated comment policy violation'
+    });
+    await logAudit({
+      adminId: adminUser._id,
+      action: AUDIT_ACTIONS.USER_RESTRICT,
+      targetType: 'User',
+      targetId: comment.user,
+      reason: reason || `Commenting restricted for ${restrictHours}h`,
+      metadata: { restrictHours, restrictedUntil: until },
+      req
+    });
+  }
+
+  // Real-time update broadcast to public content room (NEVER expose internalNotes!)
+  const contentType = comment.contentType || 'Video';
+  const contentId = comment.contentId || comment.video || comment.short;
+  if (contentId) {
+    emitToContent(`${contentType}:${contentId}`, 'comment_moderated', {
+      commentId: comment._id,
+      moderationStatus: newStatus,
+      isRemovedByModerator: newStatus === MODERATION_STATUS.REMOVED
+    });
+  }
 
   return {
     _id: comment._id,
@@ -609,11 +759,60 @@ const moderateComment = async (adminUser, commentId, { action, reason = '' }, re
 };
 
 /**
+ * Temporarily restrict a user from commenting (Admin / Super Admin)
+ */
+const restrictUserCommenting = async (adminUser, targetUserId, { hours = 24, reason = '' }, req = null) => {
+  const user = await User.findById(targetUserId);
+  if (!user) {
+    throw new ApiError(404, 'User not found.');
+  }
+
+  const parsedHours = Math.max(0, Math.min(720, Number(hours) || 0));
+  const until = parsedHours > 0 ? new Date(Date.now() + parsedHours * 60 * 60 * 1000) : null;
+
+  user.commentRestrictedUntil = until;
+  user.commentRestrictionReason = until ? (reason || 'Temporary commenting restriction applied.') : '';
+  await user.save();
+
+  await Promise.all([
+    logAudit({
+      adminId: adminUser._id,
+      action: AUDIT_ACTIONS.USER_RESTRICT,
+      targetType: 'User',
+      targetId: targetUserId,
+      reason: reason || `Comment restriction: ${parsedHours}h`,
+      metadata: { hours: parsedHours, restrictedUntil: until },
+      req
+    }),
+    ModerationRecord.create({
+      targetType: 'User',
+      targetId: user._id,
+      user: user._id,
+      actionType: parsedHours > 0 ? 'user_comment_restricted' : 'user_comment_restriction_lifted',
+      reason,
+      source: 'manual',
+      moderator: adminUser._id,
+      metadata: { hours: parsedHours, restrictedUntil: until }
+    })
+  ]);
+
+  return {
+    _id: user._id,
+    username: user.username,
+    commentRestrictedUntil: user.commentRestrictedUntil,
+    commentRestrictionReason: user.commentRestrictionReason
+  };
+};
+
+/**
  * Content Reporting: Submit a Report (Authenticated Users)
  */
 const createReport = async ({ reporterId, contentType, contentId, reason, description = '' }) => {
   // Validate target existence
   let targetDoc = null;
+  if (!mongoose.Types.ObjectId.isValid(contentId)) {
+    throw new ApiError(400, 'Invalid target content identifier.');
+  }
   const cId = new mongoose.Types.ObjectId(contentId);
 
   const rawType = (contentType || '').trim();
@@ -654,7 +853,7 @@ const createReport = async ({ reporterId, contentType, contentId, reason, descri
     throw new ApiError(404, `Reported ${normalizedType} does not exist.`);
   }
 
-  // Duplicate report prevention: Check if user already submitted a pending report for this target
+  // Duplicate report prevention: Check if user already submitted a pending/under_review report for this target
   const existingReport = await Report.findOne({
     reporter: reporterId,
     contentId: cId,
@@ -666,6 +865,41 @@ const createReport = async ({ reporterId, contentType, contentId, reason, descri
   }
 
   const report = await Report.create(reportPayload);
+
+  // Increment comment reportCount & optionally flag for admin review (NEVER auto-delete!)
+  if (normalizedType === 'Comment') {
+    await Comment.findByIdAndUpdate(cId, {
+      $inc: { reportCount: 1 },
+      $addToSet: { moderationFlags: 'user_reported' }
+    });
+  }
+
+  return report;
+};
+
+/**
+ * Append Additional Context to an Existing Pending Report by the Same Reporter (No Duplicate Record)
+ */
+const appendToExistingReport = async ({ reporterId, contentId, description = '' }) => {
+  const report = await Report.findOne({
+    reporter: reporterId,
+    contentId,
+    status: { $in: [REPORT_STATUS.PENDING, REPORT_STATUS.UNDER_REVIEW] }
+  });
+
+  if (!report) {
+    throw new ApiError(404, 'No active report found to update.');
+  }
+
+  const extra = (description || '').trim();
+  if (extra) {
+    report.description = report.description
+      ? `${report.description}\n[Additional note]: ${extra}`.slice(0, 500)
+      : extra.slice(0, 500);
+    report.reportUpdatesCount = (report.reportUpdatesCount || 0) + 1;
+    await report.save();
+  }
+
   return report;
 };
 
@@ -679,7 +913,11 @@ const getReports = async ({ page = 1, limit = 20, status = '', contentType = '',
 
   const filter = {};
   if (status) filter.status = status;
-  if (contentType) filter.contentType = contentType;
+  if (contentType) {
+    const lower = contentType.trim().toLowerCase();
+    const map = { video: 'Video', short: 'Short', comment: 'Comment', channel: 'Channel', user: 'User' };
+    filter.contentType = map[lower] || contentType;
+  }
   if (reason) filter.reason = reason;
 
   const sort = { [sortBy]: order === 'desc' ? -1 : 1 };
@@ -693,12 +931,18 @@ const getReports = async ({ page = 1, limit = 20, status = '', contentType = '',
       .populate('moderator', 'name username')
       .populate('video', 'title thumbnailUrl visibility')
       .populate('short', 'title thumbnailUrl visibility')
-      .populate('comment', 'content')
+      .populate('comment', 'content contentType contentId parentComment repliesCount moderationStatus moderationFlags reportCount isDeleted')
       .populate('channel', 'name handle avatar')
       .populate('reportedUser', 'name username email')
       .lean(),
     Report.countDocuments(filter)
   ]);
+
+  reports.forEach((r) => {
+    if (r.comment) {
+      r.comment.text = r.comment.content;
+    }
+  });
 
   return {
     reports,
@@ -733,46 +977,91 @@ const getReportById = async (reportId) => {
 };
 
 /**
- * Admin Reports: Resolve or Reject Report with Action
+ * Admin Reports: Resolve or Reject Report with Action (Atomic Concurrency Protection)
  */
-const resolveReport = async (adminUser, reportId, { status, resolutionNotes = '', resolutionAction = 'none' }, req = null) => {
-  const report = await Report.findById(reportId);
-  if (!report) {
+const resolveReport = async (
+  adminUser,
+  reportId,
+  { status, resolutionNotes = '', resolutionAction = 'none', notes, action, internalNotes = '' },
+  req = null
+) => {
+  const finalNotes = (resolutionNotes || notes || '').trim();
+  const rawAction = resolutionAction !== 'none' ? resolutionAction : action || 'none';
+
+  const actionAliasMap = {
+    content_removed: MODERATION_ACTIONS.REMOVED,
+    content_restricted: MODERATION_ACTIONS.RESTRICTED,
+    warning_issued: MODERATION_ACTIONS.WARNING,
+    no_action: MODERATION_ACTIONS.NONE,
+    approved: MODERATION_ACTIONS.APPROVED,
+    restored: MODERATION_ACTIONS.RESTORED
+  };
+  const finalAction = actionAliasMap[rawAction] || rawAction;
+
+  const existing = await Report.findById(reportId);
+  if (!existing) {
     throw new ApiError(404, 'Report not found.');
   }
 
-  const previousStatus = report.status;
-  report.status = status;
-  report.moderator = adminUser._id;
-  report.resolutionNotes = resolutionNotes.trim();
-  report.resolutionAction = resolutionAction;
-  report.resolvedAt = new Date();
+  // Atomic lock: prevent two moderators from finalizing the same report simultaneously
+  const previousStatus = existing.status;
+  const isFinalizing = [REPORT_STATUS.RESOLVED, REPORT_STATUS.REJECTED, REPORT_STATUS.DISMISSED].includes(status);
 
-  await report.save();
+  const report = await Report.findOneAndUpdate(
+    {
+      _id: reportId,
+      ...(isFinalizing ? { status: { $in: [REPORT_STATUS.PENDING, REPORT_STATUS.UNDER_REVIEW, REPORT_STATUS.ESCALATED] } } : {})
+    },
+    {
+      $set: {
+        status,
+        moderator: adminUser._id,
+        assignedModerator: adminUser._id,
+        resolutionNotes: finalNotes,
+        resolutionAction: finalAction,
+        resolvedAt: new Date()
+      }
+    },
+    { new: true }
+  );
 
-  // If a moderation action was chosen, execute it on the target content
-  if (resolutionAction !== 'none') {
+  if (!report) {
+    throw new ApiError(409, 'This report has already been resolved by another moderator.');
+  }
+
+  // Execute chosen moderation action on target content
+  if (finalAction !== 'none') {
     if (report.contentType === 'Video') {
-      await moderateVideo(adminUser, report.contentId, { action: resolutionAction, reason: resolutionNotes }, req);
+      await moderateVideo(adminUser, report.contentId, { action: finalAction, reason: finalNotes }, req);
     } else if (report.contentType === 'Short') {
-      await moderateShort(adminUser, report.contentId, { action: resolutionAction, reason: resolutionNotes }, req);
+      await moderateShort(adminUser, report.contentId, { action: finalAction, reason: finalNotes }, req);
     } else if (report.contentType === 'Comment') {
-      await moderateComment(adminUser, report.contentId, { action: resolutionAction, reason: resolutionNotes }, req);
+      await moderateComment(
+        adminUser,
+        report.contentId,
+        { action: finalAction, reason: finalNotes, internalNotes },
+        req
+      );
     }
   }
 
-  const auditAction = status === REPORT_STATUS.RESOLVED ? AUDIT_ACTIONS.REPORT_RESOLVE : AUDIT_ACTIONS.REPORT_REJECT;
+  const auditAction =
+    status === REPORT_STATUS.RESOLVED
+      ? AUDIT_ACTIONS.REPORT_RESOLVE
+      : status === REPORT_STATUS.ESCALATED
+      ? AUDIT_ACTIONS.REPORT_ESCALATE
+      : AUDIT_ACTIONS.REPORT_REJECT;
 
   await logAudit({
     adminId: adminUser._id,
     action: auditAction,
     targetType: 'Report',
     targetId: reportId,
-    reason: resolutionNotes,
+    reason: finalNotes,
     metadata: {
       previousStatus,
       newStatus: status,
-      resolutionAction,
+      resolutionAction: finalAction,
       contentType: report.contentType,
       contentId: report.contentId
     },
@@ -780,6 +1069,42 @@ const resolveReport = async (adminUser, reportId, { status, resolutionNotes = ''
   });
 
   return report;
+};
+
+/**
+ * Moderation Records: Query Automated & Manual Moderation Decisions
+ */
+const getModerationRecords = async ({ page = 1, limit = 20, source = '', actionType = '', targetType = '' }) => {
+  const parsedPage = Math.max(1, parseInt(page, 10) || 1);
+  const parsedLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
+  const skip = (parsedPage - 1) * parsedLimit;
+
+  const filter = {};
+  if (source) filter.source = source;
+  if (actionType) filter.actionType = actionType;
+  if (targetType) filter.targetType = targetType;
+
+  const [records, total] = await Promise.all([
+    ModerationRecord.find(filter)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(parsedLimit)
+      .populate('moderator', 'name username role')
+      .populate('user', 'name username')
+      .populate('comment', 'content moderationStatus')
+      .lean(),
+    ModerationRecord.countDocuments(filter)
+  ]);
+
+  return {
+    records,
+    pagination: {
+      total,
+      page: parsedPage,
+      limit: parsedLimit,
+      totalPages: Math.ceil(total / parsedLimit) || 1
+    }
+  };
 };
 
 /**
@@ -920,7 +1245,13 @@ const updatePlatformSettings = async (adminUser, updateData, req = null) => {
     registrationEnabled,
     maintenanceMode,
     reportingEnabled,
-    requireEmailVerification
+    requireEmailVerification,
+    commentEditLimitMinutes,
+    commentDeleteLimitMinutes,
+    profanityWordList,
+    blockedDomains,
+    spamAutoBlockThreshold,
+    captchaSuspiciousThreshold
   } = updateData;
 
   const previousSettings = settings.toObject();
@@ -933,6 +1264,16 @@ const updatePlatformSettings = async (adminUser, updateData, req = null) => {
   if (maintenanceMode !== undefined) settings.maintenanceMode = Boolean(maintenanceMode);
   if (reportingEnabled !== undefined) settings.reportingEnabled = Boolean(reportingEnabled);
   if (requireEmailVerification !== undefined) settings.requireEmailVerification = Boolean(requireEmailVerification);
+  if (commentEditLimitMinutes !== undefined) settings.commentEditLimitMinutes = Number(commentEditLimitMinutes);
+  if (commentDeleteLimitMinutes !== undefined) settings.commentDeleteLimitMinutes = Number(commentDeleteLimitMinutes);
+  if (profanityWordList !== undefined && Array.isArray(profanityWordList)) {
+    settings.profanityWordList = profanityWordList.map((w) => String(w).trim()).filter(Boolean);
+  }
+  if (blockedDomains !== undefined && Array.isArray(blockedDomains)) {
+    settings.blockedDomains = blockedDomains.map((d) => String(d).trim().toLowerCase()).filter(Boolean);
+  }
+  if (spamAutoBlockThreshold !== undefined) settings.spamAutoBlockThreshold = Number(spamAutoBlockThreshold);
+  if (captchaSuspiciousThreshold !== undefined) settings.captchaSuspiciousThreshold = Number(captchaSuspiciousThreshold);
 
   settings.updatedBy = adminUser._id;
   await settings.save();
@@ -1082,11 +1423,15 @@ module.exports = {
   getShorts,
   moderateShort,
   getComments,
+  getCommentModerationDetail,
   moderateComment,
+  restrictUserCommenting,
   createReport,
+  appendToExistingReport,
   getReports,
   getReportById,
   resolveReport,
+  getModerationRecords,
   getAuditLogs,
   getPlatformAnalytics,
   getPlatformSettings,

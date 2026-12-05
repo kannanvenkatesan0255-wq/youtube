@@ -77,14 +77,23 @@ const initSocket = (httpServer) => {
     }
 
     // Join content-specific room (for real-time comments on a video or short)
+    // Strictly validated format prevents joining arbitrary private user rooms
     socket.on('join_content', (contentKey) => {
-      if (contentKey && typeof contentKey === 'string') {
+      if (
+        contentKey &&
+        typeof contentKey === 'string' &&
+        /^(Video|Short|Comment):[a-f0-9]{24}$/i.test(contentKey)
+      ) {
         socket.join(`content:${contentKey}`);
       }
     });
 
     socket.on('leave_content', (contentKey) => {
-      if (contentKey && typeof contentKey === 'string') {
+      if (
+        contentKey &&
+        typeof contentKey === 'string' &&
+        /^(Video|Short|Comment):[a-f0-9]{24}$/i.test(contentKey)
+      ) {
         socket.leave(`content:${contentKey}`);
       }
     });

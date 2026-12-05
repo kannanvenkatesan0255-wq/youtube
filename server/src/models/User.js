@@ -94,6 +94,41 @@ const userSchema = new mongoose.Schema(
     channel: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Channel'
+    },
+    preferredLanguage: {
+      type: String,
+      default: 'en',
+      trim: true,
+      lowercase: true,
+      maxlength: [10, 'Language code cannot exceed 10 characters']
+    },
+    publicLocation: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: [80, 'Public location cannot exceed 80 characters']
+    },
+    showLocationPublicly: {
+      type: Boolean,
+      default: false
+    },
+    notificationPreferences: {
+      commentReplies: { type: Boolean, default: true },
+      commentMentions: { type: Boolean, default: true },
+      commentLikes: { type: Boolean, default: true }
+    },
+    commentRestrictedUntil: {
+      type: Date,
+      default: null
+    },
+    commentRestrictionReason: {
+      type: String,
+      default: ''
+    },
+    warningCount: {
+      type: Number,
+      default: 0,
+      min: 0
     }
   },
   {

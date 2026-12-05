@@ -1,7 +1,6 @@
 /**
- * Admin Control Center Routes
- * VidTube Platform Architecture - Phase 9 Content Moderation & Platform Security
- * All endpoints strictly guarded by requireAuth + authorize(ADMIN, SUPER_ADMIN)
+ * Admin Control Center & Moderation Routes
+ * VidTube Platform Architecture - Role-Based Separation (Moderators vs Admins vs Super Admins)
  */
 const { Router } = require('express');
 const { requireAuth, authorize } = require('../middleware/auth.middleware');
@@ -19,11 +18,14 @@ const {
   getShorts,
   moderateShort,
   getComments,
+  getCommentModerationDetail,
   moderateComment,
+  restrictUserCommenting,
   getReports,
   getReportById,
   resolveReport,
   getAuditLogs,
+  getModerationRecords,
   getPlatformAnalytics,
   getPlatformSettings,
   updatePlatformSettings,
@@ -35,9 +37,25 @@ const {
 
 const router = Router();
 
-// Strict authorization guard: only authenticated Admin or Super Admin allowed
+// All moderation and admin routes require authentication
 router.use(requireAuth);
-router.use(authorize(USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN));
+
+const MODERATOR_AND_ADMIN = [USER_ROLES.MODERATOR, USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN];
+const ADMIN_ONLY = [USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN];
+
+// Comment Moderation & Safety Triage (Accessible by Moderators & Admins)
+router.get('/comments', authorize(...MODERATOR_AND_ADMIN), getComments);
+router.get('/comments/:commentId', authorize(...MODERATOR_AND_ADMIN), getCommentModerationDetail);
+router.patch('/comments/:commentId/moderation', authorize(...MODERATOR_AND_ADMIN), moderateComment);
+
+router.get('/reports', authorize(...MODERATOR_AND_ADMIN), getReports);
+router.get('/reports/:reportId', authorize(...MODERATOR_AND_ADMIN), getReportById);
+router.patch('/reports/:reportId', authorize(...MODERATOR_AND_ADMIN), resolveReport);
+
+router.get('/moderation-records', authorize(...MODERATOR_AND_ADMIN), getModerationRecords);
+
+// Strictly Administrator & Super Administrator Routes
+router.use(authorize(...ADMIN_ONLY));
 
 // Admin Dashboard Overview
 router.get('/dashboard', getDashboard);
@@ -47,35 +65,23 @@ router.get('/users', getUsers);
 router.get('/users/:userId', getUserById);
 router.patch('/users/:userId/status', updateUserStatus);
 router.patch('/users/:userId/role', updateUserRole);
+router.patch('/users/:userId/comment-restriction', restrictUserCommenting);
 
 // Channel Management
 router.get('/channels', getChannels);
 router.patch('/channels/:channelId/status', updateChannelStatus);
 
-// Video Moderation
+// Video & Shorts Moderation
 router.get('/videos', getVideos);
 router.patch('/videos/:videoId/moderation', moderateVideo);
-
-// Shorts Moderation
 router.get('/shorts', getShorts);
 router.patch('/shorts/:shortId/moderation', moderateShort);
 
-// Comment Moderation
-router.get('/comments', getComments);
-router.patch('/comments/:commentId/moderation', moderateComment);
-
-// Content Reports & Moderation Queue
-router.get('/reports', getReports);
-router.get('/reports/:reportId', getReportById);
-router.patch('/reports/:reportId', resolveReport);
-
-// Audit Logging
+// Audit Logging & Platform Analytics
 router.get('/audit-logs', getAuditLogs);
-
-// Platform Analytics
 router.get('/analytics', getPlatformAnalytics);
 
-// Platform Settings
+// Platform Settings & Moderation Rules
 router.get('/settings', getPlatformSettings);
 router.patch('/settings', updatePlatformSettings);
 

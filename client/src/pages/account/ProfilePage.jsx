@@ -2,22 +2,24 @@
  * VidTube Account Profile & Settings Page
  * Phase 2 - User Account & Profile Foundation
  */
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   User,
   Shield,
-  Key,
   Camera,
   CheckCircle2,
   AlertCircle,
   Tv,
-  ExternalLink,
-  LogOut
+  LogOut,
+  Languages,
+  MapPin,
+  Bell
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import Avatar from '../../components/common/Avatar';
 import Button from '../../components/common/Button';
 import PasswordStrength from '../../components/common/PasswordStrength';
+import commentService from '../../services/commentService';
 
 export const ProfilePage = () => {
   const {
@@ -29,9 +31,39 @@ export const ProfilePage = () => {
     logout
   } = useAuth();
 
-  // Profile fields state
+  // Profile & Language/Location Preferences state
   const [name, setName] = useState(user?.name || '');
   const [username, setUsername] = useState(user?.username || '');
+  const [preferredLanguage, setPreferredLanguage] = useState(user?.preferredLanguage || 'en');
+  const [publicLocation, setPublicLocation] = useState(user?.publicLocation || '');
+  const [showLocationPublicly, setShowLocationPublicly] = useState(Boolean(user?.showLocationPublicly));
+  const [notificationPreferences, setNotificationPreferences] = useState({
+    commentReplies: user?.notificationPreferences?.commentReplies ?? true,
+    commentMentions: user?.notificationPreferences?.commentMentions ?? true,
+    commentLikes: user?.notificationPreferences?.commentLikes ?? true
+  });
+  const [languages, setLanguages] = useState([
+    { code: 'en', name: 'English', nativeName: 'English' },
+    { code: 'ta', name: 'Tamil', nativeName: 'தமிழ்' },
+    { code: 'hi', name: 'Hindi', nativeName: 'हिन्दी' },
+    { code: 'es', name: 'Spanish', nativeName: 'Español' },
+    { code: 'fr', name: 'French', nativeName: 'Français' },
+    { code: 'de', name: 'German', nativeName: 'Deutsch' }
+  ]);
+  const [prefMessage, setPrefMessage] = useState(null);
+  const [isUpdatingPrefs, setIsUpdatingPrefs] = useState(false);
+
+  useEffect(() => {
+    commentService
+      .getLanguagesConfig()
+      .then((res) => {
+        if (res?.data?.languages?.length) {
+          setLanguages(res.data.languages);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const [profileMessage, setProfileMessage] = useState(null);
   const [isUpdatingProfile, setIsUpdatingProfile] = useState(false);
 
@@ -68,6 +100,29 @@ export const ProfilePage = () => {
       setProfileMessage({ type: 'success', text: result.message || 'Profile updated successfully.' });
     } else {
       setProfileMessage({ type: 'error', text: result.error });
+    }
+  };
+
+  const handleSaveCommentPreferences = async (e) => {
+    e.preventDefault();
+    setPrefMessage(null);
+    setIsUpdatingPrefs(true);
+
+    const result = await updateProfile({
+      preferredLanguage,
+      publicLocation,
+      showLocationPublicly,
+      notificationPreferences
+    });
+    setIsUpdatingPrefs(false);
+
+    if (result.success) {
+      setPrefMessage({
+        type: 'success',
+        text: 'Language, public location, and notification preferences saved.'
+      });
+    } else {
+      setPrefMessage({ type: 'error', text: result.error });
     }
   };
 
@@ -323,7 +378,143 @@ export const ProfilePage = () => {
           </div>
         </div>
 
-        {/* Section 3: Password & Security */}
+        {/* Section 3: Multilingual Translation, Privacy Location & Notifications */}
+        <div className="md:col-span-2 bg-white dark:bg-[#1f1f1f] border border-neutral-200 dark:border-neutral-800 rounded-3xl p-6 shadow-sm transition-colors">
+          <div className="flex items-center gap-2 mb-4 pb-3 border-b border-neutral-200 dark:border-neutral-800">
+            <Languages className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+            <h2 className="text-base font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
+              Comment Translation, Public Location & Notification Preferences
+            </h2>
+          </div>
+
+          {prefMessage && (
+            <div
+              className={`mb-4 p-3 rounded-xl text-xs flex items-center gap-2 ${
+                prefMessage.type === 'success'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900/60'
+                  : 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-900/60'
+              }`}
+            >
+              {prefMessage.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 flex-shrink-0" />
+              )}
+              <span>{prefMessage.text}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleSaveCommentPreferences} className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="space-y-4">
+              <div>
+                <label
+                  htmlFor="preferred-language-select"
+                  className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-1"
+                >
+                  Preferred Comment Translation Language
+                </label>
+                <select
+                  id="preferred-language-select"
+                  value={preferredLanguage}
+                  onChange={(e) => setPreferredLanguage(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl text-sm bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-[#0f0f0f] dark:text-[#f1f1f1] focus:outline-none focus:border-blue-600"
+                >
+                  {languages.map((l) => (
+                    <option key={l.code} value={l.code}>
+                      {l.name} ({l.nativeName})
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11px] text-neutral-500 mt-1">
+                  Used as the default target language whenever you click Translate on any comment or reply.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-1 flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5" />
+                  Optional Public City / Country
+                </label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={publicLocation}
+                  onChange={(e) => setPublicLocation(e.target.value)}
+                  placeholder="e.g., Chennai, India"
+                  className="w-full px-3.5 py-2.5 rounded-xl text-sm bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-[#0f0f0f] dark:text-[#f1f1f1] focus:outline-none focus:border-blue-600"
+                />
+                <label className="mt-2 flex items-start gap-2 cursor-pointer text-xs text-neutral-600 dark:text-neutral-300">
+                  <input
+                    type="checkbox"
+                    checked={showLocationPublicly}
+                    onChange={(e) => setShowLocationPublicly(e.target.checked)}
+                    className="mt-0.5 rounded accent-blue-600"
+                  />
+                  <span>
+                    Show this location publicly on my comments and profile (Never enter private street addresses or GPS coordinates).
+                  </span>
+                </label>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-neutral-600 dark:text-neutral-400">
+                <Bell className="w-3.5 h-3.5" />
+                <span>Discussion Notifications</span>
+              </div>
+
+              <label className="flex items-center justify-between p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-800 cursor-pointer text-xs">
+                <span>Notify when someone replies to my comments</span>
+                <input
+                  type="checkbox"
+                  checked={notificationPreferences.commentReplies}
+                  onChange={(e) =>
+                    setNotificationPreferences((p) => ({ ...p, commentReplies: e.target.checked }))
+                  }
+                  className="rounded accent-blue-600"
+                />
+              </label>
+
+              <label className="flex items-center justify-between p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-800 cursor-pointer text-xs">
+                <span>Notify when someone @mentions me</span>
+                <input
+                  type="checkbox"
+                  checked={notificationPreferences.commentMentions}
+                  onChange={(e) =>
+                    setNotificationPreferences((p) => ({ ...p, commentMentions: e.target.checked }))
+                  }
+                  className="rounded accent-blue-600"
+                />
+              </label>
+
+              <label className="flex items-center justify-between p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-800 cursor-pointer text-xs">
+                <span>Notify when someone likes my comments</span>
+                <input
+                  type="checkbox"
+                  checked={notificationPreferences.commentLikes}
+                  onChange={(e) =>
+                    setNotificationPreferences((p) => ({ ...p, commentLikes: e.target.checked }))
+                  }
+                  className="rounded accent-blue-600"
+                />
+              </label>
+
+              <div className="pt-2">
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="md"
+                  isLoading={isUpdatingPrefs}
+                  className="w-full justify-center"
+                >
+                  Save Language & Comment Preferences
+                </Button>
+              </div>
+            </div>
+          </form>
+        </div>
+
+        {/* Section 4: Password & Security */}
         <div className="md:col-span-2 bg-white dark:bg-[#1f1f1f] border border-neutral-200 dark:border-neutral-800 rounded-3xl p-6 shadow-sm transition-colors">
           <div className="flex items-center gap-2 mb-4 pb-3 border-b border-neutral-200 dark:border-neutral-800">
             <Shield className="w-5 h-5 text-neutral-600 dark:text-neutral-400" />

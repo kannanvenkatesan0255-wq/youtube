@@ -96,8 +96,10 @@ const validateResetPassword = (req, res, next) => {
   next();
 };
 
+const { isSupportedLanguage } = require('../services/language.service');
+
 const validateUpdateProfile = (req, res, next) => {
-  const { name, username } = req.body;
+  const { name, username, preferredLanguage, publicLocation, showLocationPublicly, notificationPreferences } = req.body;
   const errors = [];
 
   if (name !== undefined) {
@@ -112,12 +114,36 @@ const validateUpdateProfile = (req, res, next) => {
     }
   }
 
+  if (preferredLanguage !== undefined) {
+    if (typeof preferredLanguage !== 'string' || !isSupportedLanguage(preferredLanguage)) {
+      errors.push(`Unsupported preferredLanguage "${preferredLanguage}".`);
+    }
+  }
+
+  if (publicLocation !== undefined) {
+    if (typeof publicLocation !== 'string' || publicLocation.trim().length > 80) {
+      errors.push('Public location must be a string up to 80 characters.');
+    } else if (/<[^>]*>/g.test(publicLocation) || /^-?\d+\.\d+\s*,\s*-?\d+\.\d+$/.test(publicLocation.trim())) {
+      errors.push('Invalid public location format (do not enter exact GPS coordinates or HTML).');
+    }
+  }
+
+  if (showLocationPublicly !== undefined && typeof showLocationPublicly !== 'boolean') {
+    errors.push('showLocationPublicly must be a boolean.');
+  }
+
+  if (notificationPreferences !== undefined && (typeof notificationPreferences !== 'object' || notificationPreferences === null || Array.isArray(notificationPreferences))) {
+    errors.push('notificationPreferences must be an object.');
+  }
+
   if (errors.length > 0) {
     return next(new ApiError(400, 'Validation failed', errors));
   }
 
   if (name) req.body.name = name.trim();
   if (username) req.body.username = username.trim().toLowerCase();
+  if (preferredLanguage) req.body.preferredLanguage = preferredLanguage.trim().toLowerCase();
+  if (publicLocation !== undefined) req.body.publicLocation = publicLocation.trim();
   next();
 };
 

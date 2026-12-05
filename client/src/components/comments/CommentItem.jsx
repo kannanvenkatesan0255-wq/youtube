@@ -1,54 +1,188 @@
 /**
- * Individual Comment Item with Nested Replies & Reactions
- * VidTube Platform Architecture - Phase 6 Engagement Engine
+ * Individual Comment / Reply Card Component
+ * Supports clickable profile links, opt-in public location, detected language badge,
+ * real-time backend translation toggle + retry on failure, @mentions, likes/dislikes,
+ * progressive replies, time-limited editing with 409 concurrency resolution,
+ * edit history inspector, soft-deleted parent tombstones, and reporting dialog.
  */
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import {
   ThumbsUp,
   ThumbsDown,
   MoreVertical,
   Edit2,
   Trash2,
+  Flag,
+  Languages,
+  RotateCcw,
   ChevronDown,
   ChevronUp,
-  CornerDownRight,
-  CheckCircle2
+  CheckCircle2,
+  MapPin,
+  History,
+  Loader2,
+  AlertCircle,
+  X
 } from 'lucide-react';
 import Avatar from '../common/Avatar';
 import CommentInput from './CommentInput';
-import { commentService } from '../../services/commentService';
-import { formatTimeAgo, formatViews } from '../../utils/formatters';
+import MentionText from './MentionText';
+import ReportCommentModal from './ReportCommentModal';
+import commentService from '../../services/commentService';
 import { useAuth } from '../../context/AuthContext';
+import { formatTimeAgo, formatExactDateTime, formatViews } from '../../utils/formatters';
 
 export const CommentItem = ({
   comment,
+  contentType = 'Video',
+  contentId,
+  defaultLanguage = 'en',
+  supportedLanguages = [],
   onCommentUpdated,
   onCommentDeleted,
+  onUpdate,
+  onDelete,
   isReply = false
 }) => {
   const { user, isAuthenticated } = useAuth();
+  const handleUpdateCallback = onCommentUpdated || onUpdate;
+  const handleDeleteCallback = onCommentDeleted || onDelete;
 
   const [isEditing, setIsEditing] = useState(false);
+  const [editConflictComment, setEditConflictComment] = useState(null);
+  const [editDraftText, setEditDraftText] = useState(comment.content || '');
   const [showReplyInput, setShowReplyInput] = useState(false);
-  const [showReplies, setShowReplies] = useState(false);
+  const [showReplies, setShowReplies] = useState(Boolean(comment.isDeleted && comment.repliesCount > 0));
   const [replies, setReplies] = useState([]);
+  const [repliesPage, setRepliesPage] = useState(1);
+  const [repliesHasMore, setRepliesHasMore] = useState(false);
   const [isLoadingReplies, setIsLoadingReplies] = useState(false);
   const [repliesLoaded, setRepliesLoaded] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
+
+  // Translation State (Never mutates original comment text)
+  const preferredLang = (user?.preferredLanguage || defaultLanguage || 'en').toLowerCase();
+  const [translationState, setTranslationState] = useState({
+    translatedText: null,
+    sourceLanguage: comment.detectedLanguage || 'en',
+    targetLanguage: preferredLang,
+    provider: '',
+    showingTranslated: false,
+    loading: false,
+    error: ''
+  });
+  const [selectedTranslateTarget, setSelectedTranslateTarget] = useState(preferredLang);
+
+  // Report & Edit History Modals
+  const [showReportModal, setShowReportModal] = useState(false);
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [editHistory, setEditHistory] = useState([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
 
   // Reaction State
   const [userReaction, setUserReaction] = useState(comment.userReaction || null);
   const [likesCount, setLikesCount] = useState(comment.likesCount || 0);
   const [dislikesCount, setDislikesCount] = useState(comment.dislikesCount || 0);
 
-  // Author identity
-  const authorName = comment.user?.name || comment.channel?.name || 'VidTube Viewer';
-  const authorAvatar = comment.user?.avatar || comment.channel?.avatar;
-  const isAuthor = user && (user._id === comment.user?._id || user.id === comment.user?._id || user._id === comment.user);
+  // Keep synced with incoming real-time/prop updates
+  useEffect(() => {
+    setUserReaction(comment.userReaction || null);
+    setLikesCount(comment.likesCount || 0);
+    setDislikesCount(comment.dislikesCount || 0);
+    if (!isEditing) {
+      setEditDraftText(comment.content || '');
+    }
+    // Clear cached translation view if comment text itself changed
+    setTranslationState((prev) => ({
+      ...prev,
+      translatedText: null,
+      showingTranslated: false,
+      error: ''
+    }));
+  }, [comment.content, comment.likesCount, comment.dislikesCount, comment.userReaction, comment.version, isEditing]);
 
-  // Handle Comment Reaction (Like / Dislike)
+  useEffect(() => {
+    setSelectedTranslateTarget(preferredLang);
+  }, [preferredLang]);
+
+  const isDeleted = Boolean(comment.isDeleted);
+  const isRemovedByModerator = Boolean(comment.isRemovedByModerator || comment.moderationStatus === 'removed');
+  const isTombstone = isDeleted || isRemovedByModerator;
+
+  const authorObj = comment.user && typeof comment.user === 'object' ? comment.user : null;
+  const authorName = isDeleted
+    ? 'Deleted Comment'
+    : authorObj?.name || authorObj?.username || comment.channel?.name || 'VidTube User';
+  const authorUsername = authorObj?.username || comment.channel?.handle?.replace(/^@/, '') || '';
+  const authorAvatar = isDeleted ? '' : authorObj?.avatar || comment.channel?.avatar || '';
+  const authorLocation = !isDeleted && authorObj?.publicLocation ? authorObj.publicLocation : '';
+  const profileLink = authorUsername ? `/channel/@${authorUsername}` : '#';
+
+  const isPrivileged = user && ['admin', 'super_admin', 'moderator'].includes(user.role);
+  const isAuthor = Boolean(
+    user && authorObj && (String(user._id) === String(authorObj._id) || String(user.id) === String(authorObj._id))
+  );
+
+  // Edit / Delete eligibility computed from backend or fallback 15-min window check
+  const canEdit =
+    !isTombstone &&
+    (comment.canEdit !== undefined
+      ? comment.canEdit
+      : isAuthor && Date.now() - new Date(comment.createdAt).getTime() <= 15 * 60 * 1000);
+  const canDelete =
+    !isDeleted &&
+    (comment.canDelete !== undefined
+      ? comment.canDelete
+      : isPrivileged || (isAuthor && Date.now() - new Date(comment.createdAt).getTime() <= 15 * 60 * 1000));
+
+  // Load Replies (paginated)
+  const fetchReplies = useCallback(
+    async (pageNum = 1, append = false) => {
+      try {
+        setIsLoadingReplies(true);
+        const res = await commentService.getReplies(comment._id, { page: pageNum, limit: 15 });
+        const list = res?.data?.replies || res?.replies || [];
+        const pag = res?.data?.pagination || {};
+
+        setReplies((prev) => {
+          if (!append) return list;
+          const seen = new Set(prev.map((r) => r._id));
+          return [...prev, ...list.filter((r) => !seen.has(r._id))];
+        });
+        setRepliesPage(pag.page || pageNum);
+        setRepliesHasMore((pag.page || pageNum) < (pag.pages || 1));
+        setRepliesLoaded(true);
+      } catch (err) {
+        console.error('Failed to load replies:', err);
+      } finally {
+        setIsLoadingReplies(false);
+      }
+    },
+    [comment._id]
+  );
+
+  // Auto-load replies if parent was deleted cleanly and has replies
+  useEffect(() => {
+    if (comment.isDeleted && comment.repliesCount > 0 && !repliesLoaded && !isReply) {
+      fetchReplies(1, false);
+    }
+  }, [comment.isDeleted, comment.repliesCount, repliesLoaded, isReply, fetchReplies]);
+
+  const handleToggleReplies = async () => {
+    if (!showReplies && !repliesLoaded) {
+      await fetchReplies(1, false);
+    }
+    setShowReplies((prev) => !prev);
+  };
+
+  // Reaction Handler with optimistic UI + atomic rollback
   const handleReaction = async (reactionType) => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated) {
+      alert('Please sign in to react to comments.');
+      return;
+    }
+    if (isTombstone) return;
 
     const prevReaction = userReaction;
     const prevLikes = likesCount;
@@ -79,11 +213,11 @@ export const CommentItem = ({
 
     try {
       const res = await commentService.reactToComment(comment._id, reactionType);
-      const rData = res.data?.data || res.data;
+      const rData = res?.data?.data || res?.data || res;
       if (rData) {
         setUserReaction(rData.userReaction);
-        setLikesCount(rData.likesCount);
-        setDislikesCount(rData.dislikesCount);
+        if (typeof rData.likesCount === 'number') setLikesCount(rData.likesCount);
+        if (typeof rData.dislikesCount === 'number') setDislikesCount(rData.dislikesCount);
       }
     } catch {
       setUserReaction(prevReaction);
@@ -92,35 +226,70 @@ export const CommentItem = ({
     }
   };
 
-  // Load Nested Replies
-  const handleToggleReplies = async () => {
-    if (!showReplies && !repliesLoaded) {
-      try {
-        setIsLoadingReplies(true);
-        const res = await commentService.getReplies(comment._id);
-        const repliesList = res.data?.replies || res.data?.data?.replies || (Array.isArray(res.data) ? res.data : []);
-        setReplies(repliesList);
-        setRepliesLoaded(true);
-      } catch (err) {
-        console.error('Failed to load replies:', err);
-      } finally {
-        setIsLoadingReplies(false);
-      }
+  // Translate / Toggle Original
+  const handleTranslate = async (overrideTarget = null) => {
+    const targetLang = (overrideTarget || selectedTranslateTarget || preferredLang || 'en').toLowerCase();
+
+    if (translationState.translatedText && translationState.targetLanguage === targetLang && !overrideTarget) {
+      setTranslationState((prev) => ({
+        ...prev,
+        showingTranslated: !prev.showingTranslated,
+        error: ''
+      }));
+      return;
     }
-    setShowReplies((prev) => !prev);
+
+    setTranslationState((prev) => ({
+      ...prev,
+      loading: true,
+      error: ''
+    }));
+
+    try {
+      const res = await commentService.translateComment(comment._id, targetLang);
+      const tData = res?.data || res;
+
+      if (tData?.translatedText !== undefined) {
+        setTranslationState({
+          translatedText: tData.translatedText,
+          sourceLanguage: tData.sourceLanguage || comment.detectedLanguage || 'en',
+          targetLanguage: tData.targetLanguage || targetLang,
+          provider: tData.provider || 'provider',
+          showingTranslated: true,
+          loading: false,
+          error: ''
+        });
+      } else {
+        throw new Error('Invalid translation response');
+      }
+    } catch (err) {
+      const msg =
+        err.response?.data?.message ||
+        err.message ||
+        'Translation service is currently unavailable.';
+      setTranslationState((prev) => ({
+        ...prev,
+        loading: false,
+        showingTranslated: false,
+        error: msg
+      }));
+    }
   };
 
-  // Submit a reply
-  const handleAddReply = async (text) => {
-    const res = await commentService.replyToComment(comment._id, text);
-    const newReply = res.data?.data || res.data;
+  // Reply submission
+  const handleAddReply = async (text, extraPayload = {}) => {
+    const res = await commentService.replyToComment(comment._id, {
+      text,
+      ...extraPayload
+    });
+    const newReply = res?.data?.comment || res?.data;
     if (newReply) {
       setReplies((prev) => [...prev, newReply]);
       setShowReplies(true);
       setShowReplyInput(false);
       setRepliesLoaded(true);
-      if (onCommentUpdated) {
-        onCommentUpdated({
+      if (handleUpdateCallback) {
+        handleUpdateCallback({
           ...comment,
           repliesCount: (comment.repliesCount || 0) + 1
         });
@@ -128,128 +297,321 @@ export const CommentItem = ({
     }
   };
 
-  // Submit Edit
+  // Save Edit (with Optimistic Concurrency version check)
   const handleSaveEdit = async (newText) => {
-    const res = await commentService.updateComment(comment._id, newText);
-    const updated = res.data?.data || res.data;
-    if (updated) {
-      setIsEditing(false);
-      if (onCommentUpdated) {
-        onCommentUpdated(updated);
+    try {
+      setEditConflictComment(null);
+      const res = await commentService.updateComment(comment._id, {
+        text: newText,
+        version: comment.version || 1
+      });
+      const updated = res?.data?.comment || res?.data;
+      if (updated) {
+        setIsEditing(false);
+        if (handleUpdateCallback) {
+          handleUpdateCallback(updated);
+        }
       }
+    } catch (err) {
+      const errCode = err.response?.data?.code;
+      const latest = err.response?.data?.meta?.latestComment;
+      if (err.response?.status === 409 && errCode === 'EDIT_CONFLICT' && latest) {
+        setEditConflictComment(latest);
+      }
+      throw err;
+    }
+  };
+
+  const handleReloadLatestForEdit = () => {
+    if (editConflictComment) {
+      if (handleUpdateCallback) {
+        handleUpdateCallback(editConflictComment);
+      }
+      setEditDraftText(editConflictComment.content || '');
+      setEditConflictComment(null);
     }
   };
 
   // Delete Comment
   const handleDeleteComment = async () => {
-    if (!window.confirm('Delete this comment permanently?')) return;
+    if (!window.confirm('Delete this comment?')) return;
     try {
-      await commentService.deleteComment(comment._id);
-      if (onCommentDeleted) {
-        onCommentDeleted(comment._id);
+      const res = await commentService.deleteComment(comment._id);
+      const result = res?.data || {};
+      if (result.preservedReplies && handleUpdateCallback) {
+        handleUpdateCallback({
+          ...comment,
+          isDeleted: true,
+          content: 'This comment has been deleted.',
+          text: 'This comment has been deleted.',
+          user: null,
+          channel: null,
+          canEdit: false,
+          canDelete: false
+        });
+      } else if (handleDeleteCallback) {
+        handleDeleteCallback(comment._id);
       }
     } catch (err) {
-      alert('Failed to delete comment: ' + err.message);
+      alert(err.response?.data?.message || err.message || 'Failed to delete comment.');
     }
   };
 
+  // Load Edit History
+  const handleOpenHistory = async () => {
+    setShowMenu(false);
+    setShowHistoryModal(true);
+    setLoadingHistory(true);
+    try {
+      const res = await commentService.getCommentHistory(comment._id);
+      setEditHistory(res?.data?.editHistory || []);
+    } catch {
+      setEditHistory([]);
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  const detectedLangUpper = (comment.detectedLanguage || 'en').toUpperCase();
+  const activeText = translationState.showingTranslated
+    ? translationState.translatedText
+    : comment.content;
+
   return (
-    <div className={`group flex gap-3 text-xs sm:text-sm ${isReply ? 'mt-3 pl-2 sm:pl-4 border-l-2 border-neutral-200 dark:border-neutral-800' : ''}`}>
-      <Avatar
-        src={authorAvatar}
-        name={authorName}
-        size={isReply ? 'xs' : 'sm'}
-        className="mt-0.5 flex-shrink-0"
-      />
+    <div
+      id={`comment-${comment._id}`}
+      className={`group flex gap-3 text-xs sm:text-sm ${
+        isReply ? 'mt-3 pl-3 border-l-2 border-neutral-200 dark:border-neutral-800' : ''
+      }`}
+    >
+      {isDeleted ? (
+        <div className="w-8 h-8 rounded-full bg-neutral-200 dark:bg-neutral-800 flex items-center justify-center text-neutral-400 text-xs shrink-0">
+          ?
+        </div>
+      ) : (
+        <Link to={profileLink} className="shrink-0 focus:outline-none">
+          <Avatar
+            src={authorAvatar}
+            name={authorName}
+            size={isReply ? 'xs' : 'sm'}
+            className="mt-0.5 hover:opacity-90 transition"
+          />
+        </Link>
+      )}
 
       <div className="flex-1 min-w-0">
-        {/* Comment Header: Author Name, Verified Badge, Time, Edited */}
+        {/* Comment Header */}
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] truncate">
-              {authorName}
-            </span>
-            {comment.channel?.isVerified && (
-              <CheckCircle2 className="w-3.5 h-3.5 text-neutral-500 fill-neutral-500 text-white" />
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {isDeleted ? (
+              <span className="font-semibold text-neutral-500 dark:text-neutral-400 italic text-xs">
+                [Deleted user]
+              </span>
+            ) : (
+              <Link
+                to={profileLink}
+                className="font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] hover:underline truncate max-w-[180px]"
+              >
+                {authorUsername ? `@${authorUsername}` : authorName}
+              </Link>
             )}
-            <span className="text-[11px] text-neutral-500">
+
+            {!isDeleted && comment.channel?.isVerified && (
+              <CheckCircle2
+                className="w-3.5 h-3.5 text-neutral-500 shrink-0"
+                aria-label="Verified creator"
+              />
+            )}
+
+            {/* Public Location Badge (Strict opt-in only) */}
+            {authorLocation && (
+              <span
+                title={`Public location: ${authorLocation}`}
+                className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-full bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400"
+              >
+                <MapPin className="w-2.5 h-2.5" />
+                {authorLocation}
+              </span>
+            )}
+
+            {/* Detected Original Language Pill */}
+            {!isTombstone && comment.detectedLanguage && comment.detectedLanguage !== 'und' && (
+              <span
+                title={`Original language: ${detectedLangUpper}`}
+                className="text-[10px] px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400 font-medium"
+              >
+                {detectedLangUpper}
+              </span>
+            )}
+
+            {/* Relative Timestamp with Exact Date-Time Tooltip */}
+            <time
+              dateTime={comment.createdAt}
+              title={formatExactDateTime(comment.createdAt)}
+              aria-label={`Posted ${formatExactDateTime(comment.createdAt)}`}
+              className="text-[11px] text-neutral-500 cursor-default"
+            >
               {formatTimeAgo(comment.createdAt)}
-            </span>
-            {comment.isEdited && (
-              <span className="text-[10px] text-neutral-400 font-medium">
+            </time>
+
+            {comment.isEdited && !isTombstone && (
+              <span
+                title={comment.editedAt ? `Edited ${formatExactDateTime(comment.editedAt)}` : 'Edited'}
+                className="text-[10px] text-neutral-400 font-medium"
+              >
                 (edited)
+              </span>
+            )}
+
+            {comment.moderationStatus === 'flagged' && isPrivileged && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-400 font-semibold uppercase">
+                Flagged
               </span>
             )}
           </div>
 
-          {/* Action Menu (Author or Admin) */}
-          {(isAuthor || user?.role === 'admin') && !isEditing && (
+          {/* More Actions Menu */}
+          {!isEditing && (isAuthenticated || canEdit || canDelete) && !isDeleted && (
             <div className="relative">
               <button
                 type="button"
                 onClick={() => setShowMenu((prev) => !prev)}
-                className="opacity-0 group-hover:opacity-100 p-1 rounded-full hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-500 transition"
+                aria-label="More comment actions"
+                className="p-1 rounded-full text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition"
               >
                 <MoreVertical className="w-4 h-4" />
               </button>
 
               {showMenu && (
-                <div className="absolute right-0 top-6 z-20 w-28 bg-white dark:bg-[#282828] border border-neutral-200 dark:border-neutral-700 rounded-xl shadow-lg py-1 text-xs text-[#0f0f0f] dark:text-[#f1f1f1]">
-                  {isAuthor && (
+                <div className="absolute right-0 top-6 z-20 w-40 bg-white dark:bg-[#282828] border border-neutral-200 dark:border-neutral-700 rounded-xl shadow-xl py-1 text-xs text-[#0f0f0f] dark:text-[#f1f1f1]">
+                  {canEdit && (
                     <button
                       type="button"
                       onClick={() => {
+                        setEditDraftText(comment.content);
                         setIsEditing(true);
                         setShowMenu(false);
                       }}
-                      className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-neutral-100 dark:hover:bg-neutral-700/60"
+                      className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-neutral-100 dark:hover:bg-neutral-700/60 text-left"
                     >
                       <Edit2 className="w-3.5 h-3.5" /> Edit
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowMenu(false);
-                      handleDeleteComment();
-                    }}
-                    className="w-full px-3 py-1.5 flex items-center gap-2 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" /> Delete
-                  </button>
+
+                  {canDelete && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMenu(false);
+                        handleDeleteComment();
+                      }}
+                      className="w-full px-3 py-1.5 flex items-center gap-2 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 text-left"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Delete
+                    </button>
+                  )}
+
+                  {comment.isEdited && (isAuthor || isPrivileged) && (
+                    <button
+                      type="button"
+                      onClick={handleOpenHistory}
+                      className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-neutral-100 dark:hover:bg-neutral-700/60 text-left"
+                    >
+                      <History className="w-3.5 h-3.5" /> Edit history
+                    </button>
+                  )}
+
+                  {isAuthenticated && !isTombstone && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMenu(false);
+                        setShowReportModal(true);
+                      }}
+                      className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-neutral-100 dark:hover:bg-neutral-700/60 text-left"
+                    >
+                      <Flag className="w-3.5 h-3.5 text-amber-500" /> Report
+                    </button>
+                  )}
                 </div>
               )}
             </div>
           )}
         </div>
 
-        {/* Comment Content / Inline Edit Field */}
+        {/* Comment Body or Inline Edit */}
         {isEditing ? (
           <div className="mt-2">
             <CommentInput
-              initialText={comment.content}
+              initialText={editDraftText}
               onSubmit={handleSaveEdit}
               buttonLabel="Save"
-              onCancel={() => setIsEditing(false)}
+              onCancel={() => {
+                setIsEditing(false);
+                setEditConflictComment(null);
+              }}
+              conflictInfo={editConflictComment}
+              onReloadLatest={handleReloadLatestForEdit}
               autoFocus
               isReply
             />
           </div>
-        ) : (
-          <p className="mt-1 text-[#0f0f0f] dark:text-[#e0e0e0] leading-relaxed whitespace-pre-line text-xs sm:text-sm">
+        ) : isTombstone ? (
+          <p className="mt-1 text-neutral-500 dark:text-neutral-400 italic text-xs sm:text-sm">
             {comment.content}
           </p>
+        ) : (
+          <div className="mt-1">
+            <p className="text-[#0f0f0f] dark:text-[#e5e5e5] leading-relaxed text-xs sm:text-sm">
+              <MentionText text={activeText} mentions={comment.mentions} />
+            </p>
+
+            {/* Translation Attribution & See Original Toggle */}
+            {translationState.showingTranslated && (
+              <div className="mt-1 flex items-center gap-2 text-[11px] text-blue-600 dark:text-blue-400">
+                <span>
+                  Translated to {translationState.targetLanguage.toUpperCase()}
+                </span>
+                <span>&bull;</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTranslationState((prev) => ({ ...prev, showingTranslated: false }))
+                  }
+                  className="font-semibold hover:underline inline-flex items-center gap-1"
+                >
+                  <RotateCcw className="w-3 h-3" /> See original
+                </button>
+              </div>
+            )}
+
+            {/* Translation Error Notice + Retry */}
+            {translationState.error && (
+              <div className="mt-1.5 p-2 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-[11px] text-red-600 dark:text-red-400 flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  {translationState.error}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleTranslate(selectedTranslateTarget)}
+                  className="font-semibold underline shrink-0"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+          </div>
         )}
 
-        {/* Comment Action Bar: Likes, Dislikes, Reply Button */}
-        {!isEditing && (
-          <div className="flex items-center gap-3 mt-1.5 text-xs text-neutral-600 dark:text-neutral-400">
-            {/* Like Button */}
+        {/* Action Bar: Likes, Dislikes, Translate, Reply */}
+        {!isEditing && !isTombstone && (
+          <div className="flex items-center flex-wrap gap-2 sm:gap-3 mt-1.5 text-xs text-neutral-600 dark:text-neutral-400">
             <button
               type="button"
               onClick={() => handleReaction('like')}
-              title="Like comment"
-              className={`flex items-center gap-1 p-1 rounded-full hover:bg-neutral-100 dark:hover:bg-neutral-800 transition ${
+              aria-label={`Like comment (${likesCount})`}
+              className={`flex items-center gap-1 px-1.5 py-1 rounded-full hover:bg-neutral-100 dark:hover:bg-neutral-800 transition ${
                 userReaction === 'like' ? 'text-[#FF0033]' : ''
               }`}
             >
@@ -257,24 +619,67 @@ export const CommentItem = ({
               {likesCount > 0 && <span className="text-[11px] font-semibold">{formatViews(likesCount)}</span>}
             </button>
 
-            {/* Dislike Button */}
             <button
               type="button"
               onClick={() => handleReaction('dislike')}
-              title="Dislike comment"
-              className={`p-1 rounded-full hover:bg-neutral-100 dark:hover:bg-neutral-800 transition ${
+              aria-label={`Dislike comment (${dislikesCount})`}
+              className={`flex items-center gap-1 px-1.5 py-1 rounded-full hover:bg-neutral-100 dark:hover:bg-neutral-800 transition ${
                 userReaction === 'dislike' ? 'text-black dark:text-white' : ''
               }`}
             >
-              <ThumbsDown className={`w-3.5 h-3.5 ${userReaction === 'dislike' ? 'fill-black dark:fill-white' : ''}`} />
+              <ThumbsDown
+                className={`w-3.5 h-3.5 ${userReaction === 'dislike' ? 'fill-black dark:fill-white' : ''}`}
+              />
+              {dislikesCount > 0 && <span className="text-[11px]">{formatViews(dislikesCount)}</span>}
             </button>
 
-            {/* Reply Button (Only on top-level comments) */}
+            {/* Visible Translate Button + Language Switcher */}
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => handleTranslate()}
+                disabled={translationState.loading}
+                aria-label="Translate comment"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-full hover:bg-neutral-100 dark:hover:bg-neutral-800 text-[11px] font-medium transition disabled:opacity-50"
+              >
+                {translationState.loading ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Languages className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {translationState.showingTranslated
+                    ? 'See original'
+                    : `Translate to ${selectedTranslateTarget.toUpperCase()}`}
+                </span>
+              </button>
+
+              {supportedLanguages.length > 0 && (
+                <select
+                  aria-label="Target translation language"
+                  value={selectedTranslateTarget}
+                  onChange={(e) => {
+                    const nextLang = e.target.value;
+                    setSelectedTranslateTarget(nextLang);
+                    handleTranslate(nextLang);
+                  }}
+                  className="text-[10px] bg-transparent border border-neutral-200 dark:border-neutral-700 rounded-md px-1 py-0.5 text-neutral-600 dark:text-neutral-300 focus:outline-none"
+                >
+                  {supportedLanguages.map((lang) => (
+                    <option key={lang.code} value={lang.code} className="dark:bg-neutral-900">
+                      {lang.code.toUpperCase()} - {lang.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            {/* Reply Button (Disabled cleanly if parent deleted/removed; only shown on top-level) */}
             {!isReply && (
               <button
                 type="button"
                 onClick={() => setShowReplyInput((prev) => !prev)}
-                className="px-2 py-1 rounded-full hover:bg-neutral-100 dark:hover:bg-neutral-800 font-semibold text-[11px] transition"
+                className="px-2.5 py-1 rounded-full hover:bg-neutral-100 dark:hover:bg-neutral-800 font-semibold text-[11px] transition"
               >
                 Reply
               </button>
@@ -283,11 +688,11 @@ export const CommentItem = ({
         )}
 
         {/* Inline Reply Input */}
-        {showReplyInput && !isReply && (
+        {showReplyInput && !isReply && !isTombstone && (
           <div className="mt-3">
             <CommentInput
               onSubmit={handleAddReply}
-              placeholder={`Reply to ${authorName}...`}
+              placeholder={`Reply to ${authorUsername ? `@${authorUsername}` : authorName}...`}
               buttonLabel="Reply"
               onCancel={() => setShowReplyInput(false)}
               autoFocus
@@ -296,7 +701,7 @@ export const CommentItem = ({
           </div>
         )}
 
-        {/* View Replies Toggle Button */}
+        {/* View Replies Toggle & Threaded Replies */}
         {!isReply && (comment.repliesCount > 0 || replies.length > 0) && (
           <div className="mt-2">
             <button
@@ -307,52 +712,121 @@ export const CommentItem = ({
               {showReplies ? (
                 <>
                   <ChevronUp className="w-3.5 h-3.5" />
-                  <span>Hide {replies.length || comment.repliesCount} replies</span>
+                  <span>Hide {comment.repliesCount || replies.length} replies</span>
                 </>
               ) : (
                 <>
                   <ChevronDown className="w-3.5 h-3.5" />
                   <span>
-                    View {replies.length || comment.repliesCount}{' '}
-                    {(replies.length || comment.repliesCount) === 1 ? 'reply' : 'replies'}
+                    View {comment.repliesCount || replies.length}{' '}
+                    {(comment.repliesCount || replies.length) === 1 ? 'reply' : 'replies'}
                   </span>
                 </>
               )}
             </button>
 
-            {/* Replies List */}
             {showReplies && (
               <div className="mt-1 space-y-2">
-                {isLoadingReplies ? (
+                {isLoadingReplies && replies.length === 0 ? (
                   <div className="py-2 pl-4 text-xs text-neutral-400 animate-pulse">
                     Loading replies...
                   </div>
                 ) : (
-                  replies.map((reply) => (
-                    <CommentItem
-                      key={reply._id}
-                      comment={reply}
-                      isReply={true}
-                      onCommentUpdated={(updated) => {
-                        setReplies(replies.map((r) => (r._id === updated._id ? updated : r)));
-                      }}
-                      onCommentDeleted={(deletedId) => {
-                        setReplies(replies.filter((r) => r._id !== deletedId));
-                        if (onCommentUpdated) {
-                          onCommentUpdated({
-                            ...comment,
-                            repliesCount: Math.max(0, (comment.repliesCount || 1) - 1)
-                          });
-                        }
-                      }}
-                    />
-                  ))
+                  <>
+                    {replies.map((reply) => (
+                      <CommentItem
+                        key={reply._id}
+                        comment={reply}
+                        contentType={contentType}
+                        contentId={contentId}
+                        defaultLanguage={defaultLanguage}
+                        supportedLanguages={supportedLanguages}
+                        isReply={true}
+                        onCommentUpdated={(updated) => {
+                          setReplies((prev) => prev.map((r) => (r._id === updated._id ? updated : r)));
+                        }}
+                        onCommentDeleted={(deletedId) => {
+                          setReplies((prev) => prev.filter((r) => r._id !== deletedId));
+                          if (handleUpdateCallback) {
+                            handleUpdateCallback({
+                              ...comment,
+                              repliesCount: Math.max(0, (comment.repliesCount || 1) - 1)
+                            });
+                          }
+                        }}
+                      />
+                    ))}
+
+                    {repliesHasMore && (
+                      <button
+                        type="button"
+                        disabled={isLoadingReplies}
+                        onClick={() => fetchReplies(repliesPage + 1, true)}
+                        className="ml-4 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-50"
+                      >
+                        {isLoadingReplies ? 'Loading...' : 'Load more replies'}
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             )}
           </div>
         )}
       </div>
+
+      {/* Report Modal */}
+      <ReportCommentModal
+        isOpen={showReportModal}
+        onClose={() => setShowReportModal(false)}
+        commentId={comment._id}
+        commentPreview={comment.content}
+      />
+
+      {/* Edit History Modal */}
+      {showHistoryModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white dark:bg-[#212121] rounded-2xl w-full max-w-md border border-neutral-200 dark:border-neutral-800 shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-neutral-200 dark:border-neutral-800">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
+                <History className="w-4 h-4" /> Edit History
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowHistoryModal(false)}
+                className="p-1 rounded-full hover:bg-neutral-100 dark:hover:bg-neutral-800"
+              >
+                <X className="w-4 h-4 text-neutral-500" />
+              </button>
+            </div>
+            <div className="p-4 max-h-80 overflow-y-auto space-y-3">
+              {loadingHistory ? (
+                <div className="py-8 text-center text-xs text-neutral-400">Loading edit history...</div>
+              ) : editHistory.length === 0 ? (
+                <div className="py-8 text-center text-xs text-neutral-400">No edit history recorded.</div>
+              ) : (
+                editHistory.map((h) => (
+                  <div
+                    key={h._id}
+                    className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-xs space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between text-[11px] text-neutral-500">
+                      <span>Version {h.version}</span>
+                      <span>{formatExactDateTime(h.editedAt)}</span>
+                    </div>
+                    <p className="text-neutral-500 line-through">Previous: {h.previousText}</p>
+                    <p className="text-[#0f0f0f] dark:text-[#f1f1f1] font-medium">Updated: {h.updatedText}</p>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

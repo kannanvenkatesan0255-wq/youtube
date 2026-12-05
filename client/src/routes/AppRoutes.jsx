@@ -28,6 +28,7 @@ const PlaylistPage = lazy(() => import('../pages/PlaylistPage'));
 const PlaylistsPage = lazy(() => import('../pages/PlaylistsPage'));
 const WatchLaterPage = lazy(() => import('../pages/WatchLaterPage'));
 const WatchHistoryPage = lazy(() => import('../pages/WatchHistoryPage'));
+const ChannelPage = lazy(() => import('../pages/ChannelPage'));
 const PlaceholderPage = lazy(() => import('../pages/PlaceholderPage'));
 const NotFoundPage = lazy(() => import('../pages/NotFoundPage'));
 
@@ -215,6 +216,7 @@ export const AppRoutes = () => {
           <Route path="/playlist/watch-later" element={<WatchLaterPage />} />
           <Route path="/playlist/:playlistId" element={<PlaylistPage />} />
           <Route path="/history" element={<WatchHistoryPage />} />
+          <Route path="/channel/:channelId" element={<ChannelPage />} />
 
           <Route path="/you" element={<PlaceholderPage title="Your Channel & Profile" phase={4} />} />
           <Route path="/explore/:category" element={<PlaceholderPage title="Explore Section" phase={8} />} />

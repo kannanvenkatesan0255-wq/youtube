@@ -1,15 +1,20 @@
 /**
  * Comment Routes
- * VidTube Platform Architecture - Phase 6 Engagement Engine
+ * VidTube Platform Architecture - Advanced Multilingual Commenting, Anti-Spam & Moderation
  */
 const { Router } = require('express');
 const {
+  getLanguagesConfig,
+  searchMentionUsers,
+  verifyCommentCaptcha,
   getComments,
   createComment,
   replyToComment,
   getCommentReplies,
   updateComment,
-  deleteComment
+  deleteComment,
+  translateComment,
+  getCommentHistory
 } = require('../controllers/comment.controller');
 const {
   setReaction,
@@ -19,19 +24,50 @@ const {
   validateCommentTargetParams,
   validateCommentIdParam,
   validateCreateComment,
-  validateUpdateComment
+  validateUpdateComment,
+  validateTranslateComment
 } = require('../validators/comment.validator');
 const {
   validateReactionPayload
 } = require('../validators/engagement.validator');
 const { requireAuth, optionalAuth } = require('../middleware/auth.middleware');
+const {
+  commentCreateLimiter,
+  commentReplyLimiter,
+  commentEditLimiter,
+  commentTranslateLimiter,
+  mentionSearchLimiter
+} = require('../middleware/rateLimiter');
 
 const router = Router();
 
-// 1. Replies to Comments (Must be defined before generic :contentType/:contentId)
+// 0. Utility & Config Endpoints (Must precede generic :commentId or :contentType/:contentId routes)
+router.get('/languages', optionalAuth, getLanguagesConfig);
+router.get('/mentions/search', requireAuth, mentionSearchLimiter, searchMentionUsers);
+router.post('/captcha/verify', requireAuth, verifyCommentCaptcha);
+
+// 1. Translation & History for Existing Comments
+router.post(
+  '/:commentId/translate',
+  optionalAuth,
+  commentTranslateLimiter,
+  validateCommentIdParam,
+  validateTranslateComment,
+  translateComment
+);
+
+router.get(
+  '/:commentId/history',
+  requireAuth,
+  validateCommentIdParam,
+  getCommentHistory
+);
+
+// 2. Replies to Comments
 router.post(
   '/:commentId/replies',
   requireAuth,
+  commentReplyLimiter,
   validateCommentIdParam,
   validateCreateComment,
   replyToComment
@@ -44,7 +80,7 @@ router.get(
   getCommentReplies
 );
 
-// 2. Direct Comment Reactions
+// 3. Direct Comment Reactions
 router.post(
   ['/:commentId/reaction', '/:commentId/react'],
   requireAuth,
@@ -70,10 +106,11 @@ router.get(
   }
 );
 
-// 3. Edit & Delete Existing Comments
+// 4. Edit & Delete Existing Comments
 router.patch(
   '/:commentId',
   requireAuth,
+  commentEditLimiter,
   validateCommentIdParam,
   validateUpdateComment,
   updateComment
@@ -86,7 +123,7 @@ router.delete(
   deleteComment
 );
 
-// 4. Target-Specific Comments (Videos and Shorts)
+// 5. Target-Specific Comments (Videos and Shorts)
 router.get(
   '/:contentType/:contentId',
   optionalAuth,
@@ -97,6 +134,7 @@ router.get(
 router.post(
   '/:contentType/:contentId',
   requireAuth,
+  commentCreateLimiter,
   validateCommentTargetParams,
   validateCreateComment,
   createComment

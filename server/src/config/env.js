@@ -63,6 +63,35 @@ const config = {
     pass: process.env.SMTP_PASS || '',
     from: process.env.SMTP_FROM || 'VidTube Security <noreply@vidtube.com>',
     isConfigured: Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS)
+  },
+
+  // Multilingual Translation Provider Configuration
+  translation: {
+    provider: (process.env.TRANSLATION_PROVIDER || 'google').toLowerCase(),
+    apiKey: process.env.TRANSLATION_API_KEY || process.env.GOOGLE_TRANSLATE_API_KEY || '',
+    libreTranslateUrl: process.env.LIBRETRANSLATE_URL || '',
+    libreTranslateApiKey: process.env.LIBRETRANSLATE_API_KEY || '',
+    myMemoryEmail: process.env.MYMEMORY_EMAIL || '',
+    timeoutMs: parseInt(process.env.TRANSLATION_TIMEOUT_MS, 10) || 6000,
+    defaultLanguage: (process.env.DEFAULT_PREFERRED_LANGUAGE || 'en').toLowerCase(),
+    cacheTtlDays: parseInt(process.env.TRANSLATION_CACHE_TTL_DAYS, 10) || 30
+  },
+
+  // CAPTCHA Verification Configuration (Cloudflare Turnstile or Google reCAPTCHA)
+  captcha: {
+    provider: (process.env.CAPTCHA_PROVIDER || 'turnstile').toLowerCase(),
+    siteKey: process.env.CAPTCHA_SITE_KEY || process.env.VITE_CAPTCHA_SITE_KEY || '',
+    secretKey: process.env.CAPTCHA_SECRET_KEY || '',
+    suspiciousThreshold: parseInt(process.env.CAPTCHA_SUSPICIOUS_THRESHOLD, 10) || 3,
+    isConfigured: Boolean(process.env.CAPTCHA_SECRET_KEY)
+  },
+
+  // Commenting, Edit Limits & Link Safety Configuration
+  comments: {
+    editLimitMinutes: parseInt(process.env.COMMENT_EDIT_LIMIT_MINUTES, 10) || 15,
+    deleteLimitMinutes: parseInt(process.env.COMMENT_DELETE_LIMIT_MINUTES, 10) || 15,
+    duplicateWindowSeconds: parseInt(process.env.COMMENT_DUPLICATE_WINDOW_SECONDS, 10) || 300,
+    safeBrowsingApiKey: process.env.GOOGLE_SAFE_BROWSING_API_KEY || ''
   }
 };
 

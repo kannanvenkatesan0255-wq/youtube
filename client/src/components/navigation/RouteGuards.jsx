@@ -75,7 +75,7 @@ export const AdminRoute = ({ children }) => {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  if (user?.role !== 'admin' && user?.role !== 'super_admin') {
+  if (user?.role !== 'admin' && user?.role !== 'super_admin' && user?.role !== 'moderator') {
     return <Navigate to="/" replace />;
   }
 

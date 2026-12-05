@@ -53,13 +53,25 @@ export const adminService = {
     return api.patch(`/admin/shorts/${id}/moderation`, data);
   },
 
-  // 5. Comment Moderation
+  // 5. Comment Moderation & History
   getComments: async (params = {}) => {
     return api.get('/admin/comments', { params });
   },
 
+  getCommentDetail: async (commentId) => {
+    return api.get(`/admin/comments/${commentId}`);
+  },
+
   moderateComment: async (id, data) => {
     return api.patch(`/admin/comments/${id}/moderation`, data);
+  },
+
+  restrictUserCommenting: async (userId, data) => {
+    return api.patch(`/admin/users/${userId}/comment-restriction`, data);
+  },
+
+  getModerationRecords: async (params = {}) => {
+    return api.get('/admin/moderation-records', { params });
   },
 
   // 6. Reports & Moderation Queue
@@ -78,6 +90,10 @@ export const adminService = {
   // Public Report Submission (Any Authenticated User)
   submitReport: async (data) => {
     return api.post('/reports', data);
+  },
+
+  appendReportDetails: async (contentId, description) => {
+    return api.patch(`/reports/${contentId}/append`, { description });
   },
 
   // 7. Immutable Audit Logs
