@@ -115,6 +115,20 @@ const platformSettingSchema = new mongoose.Schema(
       type: Boolean,
       default: true
     },
+    requirePlanConfirmationBeforePurchase: {
+      type: Boolean,
+      default: false
+    },
+    invoiceBusinessDetails: {
+      companyName: { type: String, default: 'VidTube' },
+      supportEmail: { type: String, default: '' },
+      supportPhone: { type: String, default: '' },
+      businessAddress: { type: String, default: '' },
+      taxLabel: { type: String, default: '' },
+      taxId: { type: String, default: '' },
+      taxRatePercent: { type: Number, default: 0, min: 0, max: 50 },
+      invoicePrefix: { type: String, default: 'VT-INV' }
+    },
     updatedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

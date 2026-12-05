@@ -7,6 +7,10 @@ const { config } = require('./config/env');
 const { connectDB, closeDB } = require('./config/db');
 const { logger } = require('./utils/logger');
 const { initSocket } = require('./services/socket.service');
+const {
+  startSubscriptionScheduler,
+  stopSubscriptionScheduler
+} = require('./services/scheduler.service');
 
 let server;
 
@@ -28,6 +32,9 @@ const startServer = async () => {
 
     // Initialize Socket.IO real-time notification engine
     initSocket(server);
+
+    // Initialize idempotent subscription expiry, renewal reminder & email retry workers
+    startSubscriptionScheduler();
   } catch (error) {
     logger.error('Failed to start VidTube server:', error);
     process.exit(1);
@@ -37,6 +44,7 @@ const startServer = async () => {
 // Graceful shutdown
 const handleGracefulShutdown = (signal) => {
   logger.info(`${signal} signal received. Shutting down VidTube gracefully...`);
+  stopSubscriptionScheduler();
 
   if (server) {
     server.close(async () => {

@@ -1,11 +1,37 @@
 /**
  * Membership Plan Model
- * Stores configurable subscription tiers (Free, Bronze, Silver, Gold)
- * Note: Free tier enforces mandatory 1 daily download limit. Paid tier values are
- * configurable by administrators in the Admin Control Center.
+ * Central administrator-configurable store for Free, Bronze, Silver, and Gold tiers.
+ * Supports Monthly, Quarterly, and Yearly billing durations, streaming quality caps,
+ * watch-time limits, download quotas, premium content/courses, priority content, and ad-free flags.
  */
 const mongoose = require('mongoose');
 const { MEMBERSHIP_TIERS } = require('../constants/appConstants');
+
+const durationPricingSchema = new mongoose.Schema(
+  {
+    priceInPaise: {
+      type: Number,
+      required: true,
+      min: 0,
+      default: 0
+    },
+    validityDays: {
+      type: Number,
+      required: true,
+      min: 1,
+      default: 30
+    },
+    razorpayPlanId: {
+      type: String,
+      default: null
+    },
+    isEnabled: {
+      type: Boolean,
+      default: true
+    }
+  },
+  { _id: false }
+);
 
 const membershipPlanSchema = new mongoose.Schema(
   {
@@ -26,6 +52,7 @@ const membershipPlanSchema = new mongoose.Schema(
       type: String,
       default: ''
     },
+    // Base monthly price maintained for backward compatibility with existing endpoints/tests
     priceInPaise: {
       type: Number,
       required: true,
@@ -42,6 +69,12 @@ const membershipPlanSchema = new mongoose.Schema(
       min: 1,
       default: 30
     },
+    billingDurations: {
+      monthly: { type: durationPricingSchema, default: () => ({ priceInPaise: 0, validityDays: 30, isEnabled: true }) },
+      quarterly: { type: durationPricingSchema, default: () => ({ priceInPaise: 0, validityDays: 90, isEnabled: true }) },
+      yearly: { type: durationPricingSchema, default: () => ({ priceInPaise: 0, validityDays: 365, isEnabled: true }) }
+    },
+    // Usage & Quota Entitlements
     dailyDownloadLimit: {
       type: Number,
       required: true,
@@ -51,6 +84,11 @@ const membershipPlanSchema = new mongoose.Schema(
       type: Number,
       required: true,
       min: 1
+    },
+    dailyWatchLimitMinutes: {
+      type: Number,
+      default: 0, // 0 means unlimited daily watch time; >0 enforces cap in minutes/day
+      min: 0
     },
     maxConcurrentDownloads: {
       type: Number,
@@ -64,13 +102,67 @@ const membershipPlanSchema = new mongoose.Schema(
       min: 1,
       default: 1
     },
+    // Streaming & Content Entitlements
+    maxStreamingQuality: {
+      type: String,
+      enum: ['360p', '480p', '720p', '1080p', 'auto'],
+      default: '480p'
+    },
+    allowedStreamingQualities: {
+      type: [String],
+      default: ['360p', '480p']
+    },
     allowedQualities: {
       type: [String],
       default: ['360p', '480p']
     },
+    premiumContentAccess: {
+      type: Boolean,
+      default: false
+    },
+    allowedContentTiers: {
+      type: [String],
+      default: ['free']
+    },
+    courseAccess: {
+      type: Boolean,
+      default: false
+    },
+    priorityAccess: {
+      type: Boolean,
+      default: false
+    },
+    adFree: {
+      type: Boolean,
+      default: false
+    },
+    fasterStreamingPriority: {
+      type: Boolean,
+      default: false
+    },
+    // Lifecycle Policies
+    renewalPolicy: {
+      type: String,
+      enum: ['manual', 'auto_when_configured'],
+      default: 'manual'
+    },
+    upgradePolicy: {
+      type: String,
+      enum: ['immediate'],
+      default: 'immediate'
+    },
+    downgradePolicy: {
+      type: String,
+      enum: ['end_of_period', 'immediate'],
+      default: 'end_of_period'
+    },
     features: {
       type: [String],
       default: []
+    },
+    isRecommended: {
+      type: Boolean,
+      default: false
     },
     isActive: {
       type: Boolean,
@@ -84,7 +176,7 @@ const membershipPlanSchema = new mongoose.Schema(
       type: String,
       default: null
     },
-    // Indicates default placeholder limits/pricing for paid tiers awaiting administrator confirmation
+    // Indicates default placeholder limits/pricing awaiting administrator confirmation
     isDefaultPlaceholder: {
       type: Boolean,
       default: false

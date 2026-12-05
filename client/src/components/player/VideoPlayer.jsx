@@ -19,6 +19,7 @@ export const VideoPlayer = ({
   poster,
   title = 'VidTube Video',
   initialTime = 0,
+  maxStreamingQuality = 'auto',
   isTheaterMode = false,
   onToggleTheater,
   onTimeUpdate,
@@ -115,17 +116,33 @@ export const VideoPlayer = ({
         setIsLoading(false);
         setHasAdaptiveHls(true);
 
-        // Map parsed HLS renditions to quality selector options
+        // Map parsed HLS renditions to quality selector options capped by plan maxStreamingQuality
         if (data.levels && data.levels.length > 0) {
-          const formattedLevels = data.levels.map((level, idx) => ({
+          const capHeight =
+            maxStreamingQuality && maxStreamingQuality !== 'auto'
+              ? parseInt(String(maxStreamingQuality).replace(/\D/g, ''), 10) || 1080
+              : 4320;
+
+          const allLevels = data.levels.map((level, idx) => ({
             label: level.height ? `${level.height}p` : `Level ${idx + 1}`,
             levelIndex: idx,
             height: level.height || 0,
             bitrate: level.bitrate
           }));
-          // Sort descending by height
+
+          const allowed = allLevels.filter((l) => !l.height || l.height <= capHeight);
+          const formattedLevels = allowed.length > 0 ? allowed : [allLevels[allLevels.length - 1]];
           formattedLevels.sort((a, b) => b.height - a.height);
           setQualityLevels(formattedLevels);
+
+          // Cap auto-ABR level cleanly so HLS doesn't upgrade past subscription ceiling
+          const highestAllowedIdx = formattedLevels.reduce(
+            (best, l) => (l.height <= capHeight && l.levelIndex > best ? l.levelIndex : best),
+            -1
+          );
+          if (highestAllowedIdx >= 0) {
+            hls.autoLevelCapping = highestAllowedIdx;
+          }
         }
       });
 
@@ -337,6 +354,10 @@ export const VideoPlayer = ({
   };
 
   const handleQualityChange = (levelIndex) => {
+    const selected = qualityLevels.find((l) => l.levelIndex === levelIndex);
+    if (levelIndex !== -1 && !selected) {
+      return;
+    }
     setCurrentQuality(levelIndex);
     if (hlsRef.current) {
       hlsRef.current.currentLevel = levelIndex;

@@ -235,6 +235,27 @@ const PAYMENT_STATUS = Object.freeze({
   REFUNDED: 'refunded'
 });
 
+const BILLING_CYCLES = Object.freeze({
+  MONTHLY: 'monthly',
+  QUARTERLY: 'quarterly',
+  YEARLY: 'yearly'
+});
+
+const SUBSCRIPTION_LIFECYCLE_EVENTS = Object.freeze({
+  CREATED: 'created',
+  ACTIVATED: 'activated',
+  UPGRADED: 'upgraded',
+  DOWNGRADED: 'downgraded',
+  DOWNGRADE_SCHEDULED: 'downgrade_scheduled',
+  RENEWED: 'renewed',
+  CANCELLED: 'cancelled',
+  EXPIRED: 'expired',
+  AUTO_DOWNGRADED_FREE: 'auto_downgraded_free',
+  PAYMENT_FAILED: 'payment_failed',
+  REFUNDED: 'refunded',
+  ADMIN_OVERRIDE: 'admin_override'
+});
+
 const DOWNLOAD_ELIGIBILITY_CODES = Object.freeze({
   ELIGIBLE: 'ELIGIBLE',
   AUTH_REQUIRED: 'AUTH_REQUIRED',
@@ -277,5 +298,7 @@ module.exports = {
   MEMBERSHIP_STATUS,
   DOWNLOAD_STATUS,
   PAYMENT_STATUS,
+  BILLING_CYCLES,
+  SUBSCRIPTION_LIFECYCLE_EVENTS,
   DOWNLOAD_ELIGIBILITY_CODES
 };

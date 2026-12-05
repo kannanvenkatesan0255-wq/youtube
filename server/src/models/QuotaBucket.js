@@ -14,7 +14,7 @@ const quotaBucketSchema = new mongoose.Schema(
     },
     periodType: {
       type: String,
-      enum: ['daily', 'monthly'],
+      enum: ['daily', 'monthly', 'daily_watch'],
       required: true
     },
     periodKey: {

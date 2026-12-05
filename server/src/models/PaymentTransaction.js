@@ -1,9 +1,13 @@
 /**
  * Payment Transaction Model
- * Authoritative audit trail of Razorpay orders, verified captures, failures, and refunds
+ * Authoritative immutable audit trail of Razorpay orders, verified captures, failures, and refunds
  */
 const mongoose = require('mongoose');
-const { MEMBERSHIP_TIERS, PAYMENT_STATUS } = require('../constants/appConstants');
+const {
+  MEMBERSHIP_TIERS,
+  PAYMENT_STATUS,
+  BILLING_CYCLES
+} = require('../constants/appConstants');
 
 const paymentTransactionSchema = new mongoose.Schema(
   {
@@ -28,6 +32,15 @@ const paymentTransactionSchema = new mongoose.Schema(
       enum: Object.values(MEMBERSHIP_TIERS),
       default: MEMBERSHIP_TIERS.FREE
     },
+    billingCycle: {
+      type: String,
+      enum: Object.values(BILLING_CYCLES),
+      default: BILLING_CYCLES.MONTHLY
+    },
+    validityDays: {
+      type: Number,
+      default: 30
+    },
     actionType: {
       type: String,
       enum: ['subscribe', 'upgrade', 'renew'],
@@ -44,7 +57,15 @@ const paymentTransactionSchema = new mongoose.Schema(
       sparse: true,
       unique: true
     },
+    razorpaySubscriptionId: {
+      type: String,
+      default: null
+    },
     razorpaySignature: {
+      type: String,
+      default: null
+    },
+    invoiceNumber: {
       type: String,
       default: null
     },
@@ -58,11 +79,20 @@ const paymentTransactionSchema = new mongoose.Schema(
       default: 'INR',
       uppercase: true
     },
+    paymentMethod: {
+      type: String,
+      default: ''
+    },
     status: {
       type: String,
       enum: Object.values(PAYMENT_STATUS),
       default: PAYMENT_STATUS.CREATED,
       index: true
+    },
+    verificationStatus: {
+      type: String,
+      enum: ['pending', 'verified', 'failed', 'refunded'],
+      default: 'pending'
     },
     receipt: {
       type: String,
@@ -70,7 +100,7 @@ const paymentTransactionSchema = new mongoose.Schema(
     },
     verifiedVia: {
       type: String,
-      enum: ['checkout_verify', 'webhook', null],
+      enum: ['checkout_verify', 'webhook', 'reconciliation', null],
       default: null
     },
     failureReason: {
@@ -104,6 +134,7 @@ const paymentTransactionSchema = new mongoose.Schema(
 );
 
 paymentTransactionSchema.index({ user: 1, createdAt: -1 });
+paymentTransactionSchema.index({ status: 1, createdAt: -1 });
 
 const PaymentTransaction = mongoose.model('PaymentTransaction', paymentTransactionSchema);
 

@@ -22,6 +22,9 @@ const { PaymentTransaction } = require('../models/PaymentTransaction');
 const { DownloadSession } = require('../models/DownloadSession');
 const { DownloadHistory } = require('../models/DownloadHistory');
 const { RegisteredDevice } = require('../models/RegisteredDevice');
+const { Invoice } = require('../models/Invoice');
+const { SubscriptionLifecycleLog } = require('../models/SubscriptionLifecycleLog');
+const { EmailJob } = require('../models/EmailJob');
 const {
   listMembershipPlans,
   adminUpdateMembershipPlan,
@@ -1270,7 +1273,9 @@ const updatePlatformSettings = async (adminUser, updateData, req = null) => {
     downloadUrlTtlSeconds,
     concurrentDownloadEnforcement,
     deviceLimitEnforcement,
-    downloadsGloballyEnabled
+    downloadsGloballyEnabled,
+    requirePlanConfirmationBeforePurchase,
+    invoiceBusinessDetails
   } = updateData;
 
   const previousSettings = settings.toObject();
@@ -1300,6 +1305,15 @@ const updatePlatformSettings = async (adminUser, updateData, req = null) => {
   if (concurrentDownloadEnforcement !== undefined) settings.concurrentDownloadEnforcement = Boolean(concurrentDownloadEnforcement);
   if (deviceLimitEnforcement !== undefined) settings.deviceLimitEnforcement = Boolean(deviceLimitEnforcement);
   if (downloadsGloballyEnabled !== undefined) settings.downloadsGloballyEnabled = Boolean(downloadsGloballyEnabled);
+  if (requirePlanConfirmationBeforePurchase !== undefined) {
+    settings.requirePlanConfirmationBeforePurchase = Boolean(requirePlanConfirmationBeforePurchase);
+  }
+  if (invoiceBusinessDetails && typeof invoiceBusinessDetails === 'object') {
+    settings.invoiceBusinessDetails = {
+      ...(settings.invoiceBusinessDetails?.toObject?.() || settings.invoiceBusinessDetails || {}),
+      ...invoiceBusinessDetails
+    };
+  }
 
   settings.updatedBy = adminUser._id;
   await settings.save();
@@ -1641,6 +1655,197 @@ const overrideAdminUserMembership = async (adminUser, userId, { tier, durationDa
   return updated;
 };
 
+/**
+ * Admin Comprehensive Subscription Management Overview, Directories, Invoices & Lifecycle Logs
+ */
+const getAdminSubscriptionsOverview = async () => {
+  const [
+    totalUsers,
+    plans,
+    tierCountsAgg,
+    statusCountsAgg,
+    monthlyRevenueAgg,
+    failedPaymentsCount,
+    upgradesCount,
+    downgradesCount,
+    recentFailedPayments,
+    cancellationRequestsCount,
+    settings
+  ] = await Promise.all([
+    User.countDocuments(),
+    listMembershipPlans({ includeInactive: true }),
+    UserMembership.aggregate([{ $group: { _id: '$tier', count: { $sum: 1 } } }]),
+    UserMembership.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
+    PaymentTransaction.aggregate([
+      {
+        $match: {
+          status: 'captured',
+          capturedAt: { $gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) }
+        }
+      },
+      { $group: { _id: null, totalPaise: { $sum: '$amountInPaise' }, count: { $sum: 1 } } }
+    ]),
+    PaymentTransaction.countDocuments({ status: 'failed' }),
+    SubscriptionLifecycleLog.countDocuments({ eventType: 'upgraded' }),
+    SubscriptionLifecycleLog.countDocuments({
+      eventType: { $in: ['downgraded', 'downgrade_scheduled', 'auto_downgraded_free'] }
+    }),
+    PaymentTransaction.find({ status: 'failed' })
+      .sort({ createdAt: -1 })
+      .limit(10)
+      .populate('user', 'name username email')
+      .lean(),
+    UserMembership.countDocuments({ cancelAtPeriodEnd: true }),
+    PlatformSetting.findOne({ key: 'platform_config' }).lean()
+  ]);
+
+  const tierCounts = { free: 0, bronze: 0, silver: 0, gold: 0 };
+  for (const row of tierCountsAgg) {
+    if (row._id && tierCounts[row._id] !== undefined) tierCounts[row._id] = row.count;
+  }
+
+  const assignedMemberships = Object.values(tierCounts).reduce((a, b) => a + b, 0);
+  if (totalUsers > assignedMemberships) {
+    tierCounts.free += totalUsers - assignedMemberships;
+  }
+
+  const statusCounts = { active: 0, expired: 0, cancelled: 0, past_due: 0 };
+  for (const row of statusCountsAgg) {
+    if (row._id) statusCounts[row._id] = row.count;
+  }
+
+  return {
+    plans,
+    policy: settings || {},
+    metrics: {
+      totalUsers,
+      tierCounts,
+      statusCounts,
+      monthlyRevenuePaise: monthlyRevenueAgg[0]?.totalPaise || 0,
+      capturedLast30DaysCount: monthlyRevenueAgg[0]?.count || 0,
+      failedPaymentsCount,
+      upgradesCount,
+      downgradesCount,
+      cancellationRequestsCount
+    },
+    recentFailedPayments
+  };
+};
+
+const getAdminSubscriptionsList = async ({ page = 1, limit = 25, tier = 'all', status = 'all', search = '' }) => {
+  const parsedPage = Math.max(1, parseInt(page, 10) || 1);
+  const parsedLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 25));
+  const skip = (parsedPage - 1) * parsedLimit;
+
+  const filter = {};
+  if (tier && tier !== 'all') filter.tier = tier;
+  if (status && status !== 'all') filter.status = status;
+
+  if (search && search.trim()) {
+    const regex = new RegExp(search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const matchedUsers = await User.find({
+      $or: [{ name: regex }, { username: regex }, { email: regex }]
+    })
+      .select('_id')
+      .lean();
+    filter.user = { $in: matchedUsers.map((u) => u._id) };
+  }
+
+  const [subscriptions, total] = await Promise.all([
+    UserMembership.find(filter)
+      .populate('user', 'name username email accountStatus')
+      .sort({ updatedAt: -1 })
+      .skip(skip)
+      .limit(parsedLimit)
+      .lean(),
+    UserMembership.countDocuments(filter)
+  ]);
+
+  return {
+    subscriptions,
+    pagination: {
+      total,
+      page: parsedPage,
+      limit: parsedLimit,
+      totalPages: Math.ceil(total / parsedLimit) || 1
+    }
+  };
+};
+
+const getAdminSubscriptionLifecycleLogs = async ({ page = 1, limit = 30, eventType = 'all' }) => {
+  const parsedPage = Math.max(1, parseInt(page, 10) || 1);
+  const parsedLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 30));
+  const skip = (parsedPage - 1) * parsedLimit;
+
+  const filter = {};
+  if (eventType && eventType !== 'all') filter.eventType = eventType;
+
+  const [logs, total] = await Promise.all([
+    SubscriptionLifecycleLog.find(filter)
+      .populate('user', 'name username email')
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(parsedLimit)
+      .lean(),
+    SubscriptionLifecycleLog.countDocuments(filter)
+  ]);
+
+  return {
+    logs,
+    pagination: {
+      total,
+      page: parsedPage,
+      limit: parsedLimit,
+      totalPages: Math.ceil(total / parsedLimit) || 1
+    }
+  };
+};
+
+const getAdminInvoices = async ({ page = 1, limit = 25, status = 'all' }) => {
+  const parsedPage = Math.max(1, parseInt(page, 10) || 1);
+  const parsedLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 25));
+  const skip = (parsedPage - 1) * parsedLimit;
+
+  const filter = {};
+  if (status && status !== 'all') filter.status = status;
+
+  const [invoices, total] = await Promise.all([
+    Invoice.find(filter)
+      .populate('user', 'name username email')
+      .sort({ issuedAt: -1 })
+      .skip(skip)
+      .limit(parsedLimit)
+      .lean(),
+    Invoice.countDocuments(filter)
+  ]);
+
+  return {
+    invoices,
+    pagination: {
+      total,
+      page: parsedPage,
+      limit: parsedLimit,
+      totalPages: Math.ceil(total / parsedLimit) || 1
+    }
+  };
+};
+
+const getAdminEmailJobs = async ({ page = 1, limit = 25 }) => {
+  const parsedPage = Math.max(1, parseInt(page, 10) || 1);
+  const parsedLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 25));
+  const skip = (parsedPage - 1) * parsedLimit;
+
+  const [jobs, total] = await Promise.all([
+    EmailJob.find().sort({ createdAt: -1 }).skip(skip).limit(parsedLimit).lean(),
+    EmailJob.countDocuments()
+  ]);
+
+  return {
+    jobs,
+    pagination: { total, page: parsedPage, limit: parsedLimit, totalPages: Math.ceil(total / parsedLimit) || 1 }
+  };
+};
+
 module.exports = {
   getDashboardStats,
   getUsers,
@@ -1677,5 +1882,10 @@ module.exports = {
   revokeDownloadSession,
   getAdminPaymentTransactions,
   updateAdminMembershipPlan,
-  overrideAdminUserMembership
+  overrideAdminUserMembership,
+  getAdminSubscriptionsOverview,
+  getAdminSubscriptionsList,
+  getAdminSubscriptionLifecycleLogs,
+  getAdminInvoices,
+  getAdminEmailJobs
 };

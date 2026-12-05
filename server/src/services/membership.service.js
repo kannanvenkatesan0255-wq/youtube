@@ -1,17 +1,20 @@
 /**
  * Membership & Subscription Plan Service
  * Manages configurable subscription tiers (Free, Bronze, Silver, Gold),
- * lifecycle state transitions, expiry fallback, upgrades, downgrades, and cancellations.
+ * monthly/quarterly/yearly billing durations, entitlement matrices,
+ * lifecycle logs, expiry fallback, upgrades, downgrades, and cancellations.
  */
 const { MembershipPlan } = require('../models/MembershipPlan');
 const { UserMembership } = require('../models/UserMembership');
 const { PaymentTransaction } = require('../models/PaymentTransaction');
+const { SubscriptionLifecycleLog } = require('../models/SubscriptionLifecycleLog');
 const User = require('../models/User');
 const PlatformSetting = require('../models/PlatformSetting');
 const {
   MEMBERSHIP_TIERS,
   MEMBERSHIP_STATUS,
-  USER_ROLES
+  BILLING_CYCLES,
+  SUBSCRIPTION_LIFECYCLE_EVENTS
 } = require('../constants/appConstants');
 const { ApiError } = require('../utils/apiError');
 
@@ -26,21 +29,39 @@ const DEFAULT_PLANS = [
   {
     tier: MEMBERSHIP_TIERS.FREE,
     name: 'Free',
-    description: 'Standard VidTube access with 1 eligible video download per day.',
+    description: 'Standard VidTube access with 1 eligible video download per day and SD streaming.',
     priceInPaise: 0,
     currency: 'INR',
     billingCycleDays: 30,
+    billingDurations: {
+      monthly: { priceInPaise: 0, validityDays: 30, isEnabled: true },
+      quarterly: { priceInPaise: 0, validityDays: 90, isEnabled: true },
+      yearly: { priceInPaise: 0, validityDays: 365, isEnabled: true }
+    },
     dailyDownloadLimit: 1, // Mandatory fixed 1 download per day
     monthlyDownloadLimit: 30,
+    dailyWatchLimitMinutes: 120,
     maxConcurrentDownloads: 1,
     maxDevices: 1,
+    maxStreamingQuality: '480p',
+    allowedStreamingQualities: ['360p', '480p'],
     allowedQualities: ['360p', '480p'],
+    premiumContentAccess: false,
+    allowedContentTiers: ['free'],
+    courseAccess: false,
+    priorityAccess: false,
+    adFree: false,
+    fasterStreamingPriority: false,
+    renewalPolicy: 'manual',
+    upgradePolicy: 'immediate',
+    downgradePolicy: 'end_of_period',
     features: [
+      'Public videos up to 480p SD streaming',
+      '120 mins/day configurable watch limit',
       '1 eligible video download per day (mandatory)',
-      'Up to 480p SD download quality',
-      '1 active device',
-      'Standard download queue'
+      '1 active device'
     ],
+    isRecommended: false,
     isActive: true,
     sortOrder: 0,
     isDefaultPlaceholder: false
@@ -48,21 +69,39 @@ const DEFAULT_PLANS = [
   {
     tier: MEMBERSHIP_TIERS.BRONZE,
     name: 'Bronze',
-    description: 'Entry paid tier with expanded daily & monthly video download quotas.',
+    description: 'Entry paid tier with HD 720p streaming, expanded downloads, and Bronze exclusives.',
     priceInPaise: 9900, // Configurable placeholder: ₹99/month
     currency: 'INR',
     billingCycleDays: 30,
+    billingDurations: {
+      monthly: { priceInPaise: 9900, validityDays: 30, isEnabled: true },
+      quarterly: { priceInPaise: 26900, validityDays: 90, isEnabled: true },
+      yearly: { priceInPaise: 99900, validityDays: 365, isEnabled: true }
+    },
     dailyDownloadLimit: 5,
     monthlyDownloadLimit: 100,
+    dailyWatchLimitMinutes: 300,
     maxConcurrentDownloads: 2,
     maxDevices: 2,
+    maxStreamingQuality: '720p',
+    allowedStreamingQualities: ['360p', '480p', '720p'],
     allowedQualities: ['360p', '480p', '720p'],
+    premiumContentAccess: true,
+    allowedContentTiers: ['free', 'bronze'],
+    courseAccess: false,
+    priorityAccess: false,
+    adFree: false,
+    fasterStreamingPriority: false,
+    renewalPolicy: 'manual',
+    upgradePolicy: 'immediate',
+    downgradePolicy: 'end_of_period',
     features: [
-      'Configurable daily & monthly HD quotas (default: 5/day, 100/month)',
-      'Up to 720p HD download quality',
-      'Up to 2 registered devices',
-      'Up to 2 concurrent downloads'
+      'Up to 720p HD streaming & offline downloads',
+      'Bronze-tier exclusive videos included',
+      'Configurable 300 mins/day watch limit',
+      'Default configurable 5/day & 100/mo downloads on 2 devices'
     ],
+    isRecommended: false,
     isActive: true,
     sortOrder: 1,
     isDefaultPlaceholder: true
@@ -70,21 +109,39 @@ const DEFAULT_PLANS = [
   {
     tier: MEMBERSHIP_TIERS.SILVER,
     name: 'Silver',
-    description: 'Creator & frequent viewer plan with Full HD offline downloads.',
+    description: 'Creator & frequent viewer plan with Full HD 1080p, ad-free entitlement, and premium courses.',
     priceInPaise: 19900, // Configurable placeholder: ₹199/month
     currency: 'INR',
     billingCycleDays: 30,
+    billingDurations: {
+      monthly: { priceInPaise: 19900, validityDays: 30, isEnabled: true },
+      quarterly: { priceInPaise: 54900, validityDays: 90, isEnabled: true },
+      yearly: { priceInPaise: 199900, validityDays: 365, isEnabled: true }
+    },
     dailyDownloadLimit: 15,
     monthlyDownloadLimit: 300,
+    dailyWatchLimitMinutes: 600,
     maxConcurrentDownloads: 3,
     maxDevices: 4,
+    maxStreamingQuality: '1080p',
+    allowedStreamingQualities: ['360p', '480p', '720p', '1080p'],
     allowedQualities: ['360p', '480p', '720p', '1080p'],
+    premiumContentAccess: true,
+    allowedContentTiers: ['free', 'bronze', 'silver'],
+    courseAccess: true,
+    priorityAccess: true,
+    adFree: true,
+    fasterStreamingPriority: true,
+    renewalPolicy: 'auto_when_configured',
+    upgradePolicy: 'immediate',
+    downgradePolicy: 'end_of_period',
     features: [
-      'Configurable daily & monthly Full HD quotas (default: 15/day, 300/month)',
-      'Up to 1080p Full HD download quality',
-      'Up to 4 registered devices',
-      'Up to 3 concurrent downloads'
+      'Full HD 1080p streaming + priority content access',
+      'Exclusive Premium Courses unlocked (Silver tier)',
+      'Ad-free entitlement enabled',
+      'Default configurable 15/day & 300/mo downloads on 4 devices'
     ],
+    isRecommended: true,
     isActive: true,
     sortOrder: 2,
     isDefaultPlaceholder: true
@@ -92,21 +149,39 @@ const DEFAULT_PLANS = [
   {
     tier: MEMBERSHIP_TIERS.GOLD,
     name: 'Gold',
-    description: 'Power tier with maximum download bandwidth, devices, and concurrency.',
+    description: 'Ultimate all-access membership with unlimited daily watch time, adaptive Ultra/Auto quality, and all Gold courses.',
     priceInPaise: 39900, // Configurable placeholder: ₹399/month
     currency: 'INR',
     billingCycleDays: 30,
+    billingDurations: {
+      monthly: { priceInPaise: 39900, validityDays: 30, isEnabled: true },
+      quarterly: { priceInPaise: 109900, validityDays: 90, isEnabled: true },
+      yearly: { priceInPaise: 399900, validityDays: 365, isEnabled: true }
+    },
     dailyDownloadLimit: 50,
     monthlyDownloadLimit: 1000,
+    dailyWatchLimitMinutes: 0, // 0 = Unlimited
     maxConcurrentDownloads: 5,
     maxDevices: 6,
+    maxStreamingQuality: 'auto',
+    allowedStreamingQualities: ['360p', '480p', '720p', '1080p', 'auto'],
     allowedQualities: ['360p', '480p', '720p', '1080p', 'auto'],
+    premiumContentAccess: true,
+    allowedContentTiers: ['free', 'bronze', 'silver', 'gold'],
+    courseAccess: true,
+    priorityAccess: true,
+    adFree: true,
+    fasterStreamingPriority: true,
+    renewalPolicy: 'auto_when_configured',
+    upgradePolicy: 'immediate',
+    downgradePolicy: 'end_of_period',
     features: [
-      'Configurable maximum quotas (default: 50/day, 1000/month)',
-      'All available qualities up to highest source resolution',
-      'Up to 6 registered devices',
-      'Up to 5 concurrent downloads'
+      'Maximum Adaptive HLS & 1080p+ streaming priority',
+      'Unlimited daily watch time + Gold-exclusive videos & courses',
+      'Ad-free entitlement enabled across platform',
+      'Default configurable 50/day & 1000/mo downloads on 6 devices'
     ],
+    isRecommended: false,
     isActive: true,
     sortOrder: 3,
     isDefaultPlaceholder: true
@@ -116,7 +191,37 @@ const DEFAULT_PLANS = [
 let ensurePlansPromise = null;
 
 /**
- * Ensure the 4 standard tiers exist in MongoDB (idempotent upsert by tier)
+ * Resolve billing cycle price & validity days for any plan
+ */
+const getDurationPricing = (plan, billingCycle = BILLING_CYCLES.MONTHLY) => {
+  const cycle = Object.values(BILLING_CYCLES).includes(String(billingCycle).toLowerCase())
+    ? String(billingCycle).toLowerCase()
+    : BILLING_CYCLES.MONTHLY;
+
+  const durationCfg = plan?.billingDurations?.[cycle];
+  if (durationCfg && durationCfg.priceInPaise !== undefined) {
+    return {
+      billingCycle: cycle,
+      priceInPaise: Number(durationCfg.priceInPaise),
+      validityDays: Number(durationCfg.validityDays) || (cycle === 'yearly' ? 365 : cycle === 'quarterly' ? 90 : 30),
+      razorpayPlanId: durationCfg.razorpayPlanId || plan.razorpayPlanId || null,
+      isEnabled: durationCfg.isEnabled !== false
+    };
+  }
+
+  const multiplier = cycle === 'yearly' ? 12 : cycle === 'quarterly' ? 3 : 1;
+  const fallbackDays = cycle === 'yearly' ? 365 : cycle === 'quarterly' ? 90 : plan.billingCycleDays || 30;
+  return {
+    billingCycle: cycle,
+    priceInPaise: (Number(plan.priceInPaise) || 0) * multiplier,
+    validityDays: fallbackDays,
+    razorpayPlanId: plan.razorpayPlanId || null,
+    isEnabled: true
+  };
+};
+
+/**
+ * Ensure the 4 standard tiers exist cleanly and migrate older plan docs missing new fields
  */
 const ensureDefaultPlans = async () => {
   if (ensurePlansPromise) {
@@ -125,18 +230,47 @@ const ensureDefaultPlans = async () => {
 
   ensurePlansPromise = (async () => {
     for (const planDef of DEFAULT_PLANS) {
-      await MembershipPlan.findOneAndUpdate(
-        { tier: planDef.tier },
-        { $setOnInsert: planDef },
-        { upsert: true, new: true }
-      );
+      const rawDoc = await MembershipPlan.collection.findOne({ tier: planDef.tier });
+      if (!rawDoc) {
+        await MembershipPlan.create(planDef);
+      } else {
+        const patch = {};
+        if (!rawDoc.billingDurations || (planDef.tier !== MEMBERSHIP_TIERS.FREE && !rawDoc.billingDurations?.yearly?.priceInPaise)) {
+          patch.billingDurations = {
+            monthly: {
+              priceInPaise: rawDoc.priceInPaise ?? planDef.priceInPaise,
+              validityDays: rawDoc.billingCycleDays ?? 30,
+              razorpayPlanId: rawDoc.razorpayPlanId || null,
+              isEnabled: true
+            },
+            quarterly: planDef.billingDurations.quarterly,
+            yearly: planDef.billingDurations.yearly
+          };
+        }
+        for (const key of [
+          'dailyWatchLimitMinutes',
+          'maxStreamingQuality',
+          'allowedStreamingQualities',
+          'premiumContentAccess',
+          'allowedContentTiers',
+          'courseAccess',
+          'priorityAccess',
+          'adFree',
+          'fasterStreamingPriority',
+          'isRecommended'
+        ]) {
+          if (rawDoc[key] === undefined) {
+            patch[key] = planDef[key];
+          }
+        }
+        if (rawDoc.tier === MEMBERSHIP_TIERS.FREE && rawDoc.dailyDownloadLimit !== 1) {
+          patch.dailyDownloadLimit = 1;
+        }
+        if (Object.keys(patch).length > 0) {
+          await MembershipPlan.updateOne({ _id: rawDoc._id }, { $set: patch });
+        }
+      }
     }
-
-    // Also guarantee Free tier stays pinned to 1 download/day if someone modified DB directly
-    await MembershipPlan.updateOne(
-      { tier: MEMBERSHIP_TIERS.FREE, dailyDownloadLimit: { $ne: 1 } },
-      { $set: { dailyDownloadLimit: 1 } }
-    );
   })().finally(() => {
     ensurePlansPromise = null;
   });
@@ -144,18 +278,12 @@ const ensureDefaultPlans = async () => {
   return ensurePlansPromise;
 };
 
-/**
- * Retrieve all configured membership plans
- */
 const listMembershipPlans = async ({ includeInactive = false } = {}) => {
   await ensureDefaultPlans();
   const query = includeInactive ? {} : { isActive: true };
   return MembershipPlan.find(query).sort({ sortOrder: 1 }).lean();
 };
 
-/**
- * Get single plan by tier
- */
 const getPlanByTier = async (tier) => {
   await ensureDefaultPlans();
   const normalized = String(tier || MEMBERSHIP_TIERS.FREE).toLowerCase().trim();
@@ -166,9 +294,6 @@ const getPlanByTier = async (tier) => {
   return plan;
 };
 
-/**
- * Ensure platform download settings exist
- */
 const getDownloadPolicySettings = async () => {
   const settings = await PlatformSetting.findOneAndUpdate(
     { key: 'platform_config' },
@@ -192,7 +317,9 @@ const resolveEffectiveMembership = async (userId) => {
     membership = await UserMembership.create({
       user: userId,
       plan: freePlan?._id || null,
+      planNameSnapshot: freePlan?.name || 'Free',
       tier: MEMBERSHIP_TIERS.FREE,
+      billingCycle: BILLING_CYCLES.MONTHLY,
       status: MEMBERSHIP_STATUS.ACTIVE,
       startDate: new Date(),
       endDate: null
@@ -203,7 +330,6 @@ const resolveEffectiveMembership = async (userId) => {
   let wasExpired = false;
   let previousPaidTier = null;
 
-  // Check if paid tier billing period has elapsed
   if (
     membership.tier !== MEMBERSHIP_TIERS.FREE &&
     membership.endDate &&
@@ -212,23 +338,45 @@ const resolveEffectiveMembership = async (userId) => {
     previousPaidTier = membership.tier;
     wasExpired = true;
 
-    const fallbackTier =
-      membership.scheduledDowngradeTier && membership.scheduledDowngradeTier !== membership.tier
-        ? MEMBERSHIP_TIERS.FREE // Downgrades to unpaid tier revert to Free unless renewed via payment
-        : MEMBERSHIP_TIERS.FREE;
+    const claimed = await UserMembership.findOneAndUpdate(
+      {
+        _id: membership._id,
+        tier: { $ne: MEMBERSHIP_TIERS.FREE },
+        endDate: { $lte: now }
+      },
+      {
+        $set: {
+          expiredFromTier: previousPaidTier,
+          previousTier: previousPaidTier,
+          tier: MEMBERSHIP_TIERS.FREE,
+          plan: freePlan?._id || null,
+          planNameSnapshot: freePlan?.name || 'Free',
+          status: MEMBERSHIP_STATUS.EXPIRED,
+          renewalStatus: 'none',
+          cancelAtPeriodEnd: false,
+          scheduledDowngradeTier: null,
+          autoRenew: false,
+          lastStatusCheckedAt: now
+        }
+      },
+      { new: true }
+    );
 
-    membership.expiredFromTier = previousPaidTier;
-    membership.tier = fallbackTier;
-    membership.plan = freePlan?._id || null;
-    membership.status = MEMBERSHIP_STATUS.EXPIRED;
-    membership.cancelAtPeriodEnd = false;
-    membership.scheduledDowngradeTier = null;
-    membership.autoRenew = false;
-    membership.lastStatusCheckedAt = now;
-    await membership.save();
+    if (claimed) {
+      membership = claimed;
+      await SubscriptionLifecycleLog.create({
+        user: userId,
+        membership: claimed._id,
+        eventType: SUBSCRIPTION_LIFECYCLE_EVENTS.AUTO_DOWNGRADED_FREE,
+        fromTier: previousPaidTier,
+        toTier: MEMBERSHIP_TIERS.FREE,
+        billingCycle: claimed.billingCycle || 'monthly',
+        source: 'scheduler',
+        notes: 'Expired billing window; gracefully transitioned to Free tier preserving all history.'
+      });
+    }
   }
 
-  // Determine effective plan strictly from current authoritative tier & active state
   let effectiveTier = membership.tier;
   if (
     membership.tier !== MEMBERSHIP_TIERS.FREE &&
@@ -240,7 +388,6 @@ const resolveEffectiveMembership = async (userId) => {
   const effectivePlan =
     (await MembershipPlan.findOne({ tier: effectiveTier }).lean()) || freePlan;
 
-  // Guard mandatory Free daily rule
   if (effectivePlan.tier === MEMBERSHIP_TIERS.FREE) {
     effectivePlan.dailyDownloadLimit = 1;
   }
@@ -256,14 +403,18 @@ const resolveEffectiveMembership = async (userId) => {
 };
 
 /**
- * Activate or upgrade membership immediately after verified Razorpay payment
+ * Activate, upgrade, or renew membership immediately after verified Razorpay payment
  */
 const activatePaidMembership = async ({
   userId,
   planTier,
+  billingCycle = BILLING_CYCLES.MONTHLY,
+  validityDays = null,
   paymentTransactionId,
   razorpaySubscriptionId = null,
-  razorpayCustomerId = null
+  razorpayCustomerId = null,
+  razorpayPlanId = null,
+  source = 'checkout'
 }) => {
   await ensureDefaultPlans();
   const plan = await MembershipPlan.findOne({ tier: planTier });
@@ -274,32 +425,42 @@ const activatePaidMembership = async ({
     throw new ApiError(400, 'Free plan does not require payment activation.');
   }
 
+  const durationCfg = getDurationPricing(plan, billingCycle);
+  const effectiveDays = Number(validityDays) || durationCfg.validityDays || plan.billingCycleDays || 30;
   const now = new Date();
   const existing = await UserMembership.findOne({ user: userId });
 
-  // Extend from current endDate only when renewing the SAME active paid plan before expiry
+  const previousTier = existing?.tier || MEMBERSHIP_TIERS.FREE;
+  const prevRank = TIER_RANK[previousTier] ?? 0;
+  const nextRank = TIER_RANK[plan.tier] ?? 0;
+
   let baseDate = now;
-  if (
-    existing &&
-    existing.tier === plan.tier &&
-    existing.status === MEMBERSHIP_STATUS.ACTIVE &&
-    existing.endDate &&
-    new Date(existing.endDate) > now
-  ) {
+  let eventType = SUBSCRIPTION_LIFECYCLE_EVENTS.ACTIVATED;
+  if (existing && existing.tier === plan.tier && existing.status === MEMBERSHIP_STATUS.ACTIVE && existing.endDate && new Date(existing.endDate) > now) {
     baseDate = new Date(existing.endDate);
+    eventType = SUBSCRIPTION_LIFECYCLE_EVENTS.RENEWED;
+  } else if (nextRank > prevRank && prevRank > 0) {
+    eventType = SUBSCRIPTION_LIFECYCLE_EVENTS.UPGRADED;
   }
 
-  const endDate = new Date(baseDate.getTime() + plan.billingCycleDays * 24 * 60 * 60 * 1000);
+  const endDate = new Date(baseDate.getTime() + effectiveDays * 24 * 60 * 60 * 1000);
+  const hasRazorpaySub = Boolean(razorpaySubscriptionId || existing?.razorpaySubscriptionId);
 
   const membership = await UserMembership.findOneAndUpdate(
     { user: userId },
     {
       $set: {
         plan: plan._id,
+        planNameSnapshot: plan.name,
+        previousTier,
         tier: plan.tier,
+        billingCycle: durationCfg.billingCycle,
         status: MEMBERSHIP_STATUS.ACTIVE,
         startDate: now,
         endDate,
+        nextRenewalDate: endDate,
+        renewalStatus: hasRazorpaySub ? 'scheduled' : 'manual',
+        autoRenew: hasRazorpaySub,
         cancelAtPeriodEnd: false,
         cancelledAt: null,
         cancellationReason: '',
@@ -308,20 +469,35 @@ const activatePaidMembership = async ({
         lastPayment: paymentTransactionId || null,
         razorpaySubscriptionId: razorpaySubscriptionId || existing?.razorpaySubscriptionId || null,
         razorpayCustomerId: razorpayCustomerId || existing?.razorpayCustomerId || null,
+        razorpayPlanId: razorpayPlanId || durationCfg.razorpayPlanId || null,
         lastStatusCheckedAt: now
       }
     },
     { upsert: true, new: true }
   );
 
+  await SubscriptionLifecycleLog.create({
+    user: userId,
+    membership: membership._id,
+    eventType,
+    fromTier: previousTier,
+    toTier: plan.tier,
+    billingCycle: durationCfg.billingCycle,
+    source,
+    transactionId: paymentTransactionId || null,
+    notes: `Verified payment activated '${plan.name}' (${durationCfg.billingCycle}, ${effectiveDays}d) valid until ${endDate.toISOString()}.`
+  });
+
   return {
     membership: membership.toObject(),
-    plan: plan.toObject()
+    plan: plan.toObject(),
+    eventType,
+    previousTier
   };
 };
 
 /**
- * Downgrade or cancel paid membership at period end (retains access until endDate, or immediate Free fallback)
+ * Downgrade or cancel paid membership (preserves paid access through endDate unless immediate=true)
  */
 const cancelOrDowngradeMembership = async ({
   userId,
@@ -334,7 +510,7 @@ const cancelOrDowngradeMembership = async ({
     throw new ApiError(400, 'Invalid target tier.');
   }
 
-  const resolved = await resolveEffectiveMembership(userId);
+  await resolveEffectiveMembership(userId);
   const current = await UserMembership.findOne({ user: userId });
 
   if (!current || current.tier === MEMBERSHIP_TIERS.FREE) {
@@ -348,25 +524,58 @@ const cancelOrDowngradeMembership = async ({
     );
   }
 
+  const prevTier = current.tier;
+
   if (immediate) {
     const freePlan = await MembershipPlan.findOne({ tier: MEMBERSHIP_TIERS.FREE });
-    current.expiredFromTier = current.tier;
+    current.expiredFromTier = prevTier;
+    current.previousTier = prevTier;
     current.tier = MEMBERSHIP_TIERS.FREE;
     current.plan = freePlan?._id || null;
+    current.planNameSnapshot = freePlan?.name || 'Free';
     current.status = MEMBERSHIP_STATUS.CANCELLED;
+    current.renewalStatus = 'cancelled';
     current.cancelAtPeriodEnd = false;
     current.cancelledAt = new Date();
     current.cancellationReason = reason;
     current.scheduledDowngradeTier = null;
+    current.autoRenew = false;
     current.endDate = new Date();
+    current.nextRenewalDate = null;
     await current.save();
+
+    await SubscriptionLifecycleLog.create({
+      user: userId,
+      membership: current._id,
+      eventType: SUBSCRIPTION_LIFECYCLE_EVENTS.CANCELLED,
+      fromTier: prevTier,
+      toTier: MEMBERSHIP_TIERS.FREE,
+      billingCycle: current.billingCycle,
+      source: 'user',
+      notes: reason || 'Immediate cancellation requested.'
+    });
   } else {
-    current.cancelAtPeriodEnd = normalizedTarget === MEMBERSHIP_TIERS.FREE;
+    current.cancelAtPeriodEnd = true;
     current.cancelledAt = new Date();
     current.cancellationReason = reason;
     current.scheduledDowngradeTier = normalizedTarget;
     current.autoRenew = false;
+    current.renewalStatus = 'cancelled';
     await current.save();
+
+    await SubscriptionLifecycleLog.create({
+      user: userId,
+      membership: current._id,
+      eventType:
+        normalizedTarget === MEMBERSHIP_TIERS.FREE
+          ? SUBSCRIPTION_LIFECYCLE_EVENTS.CANCELLED
+          : SUBSCRIPTION_LIFECYCLE_EVENTS.DOWNGRADE_SCHEDULED,
+      fromTier: prevTier,
+      toTier: normalizedTarget,
+      billingCycle: current.billingCycle,
+      source: 'user',
+      notes: `Scheduled at end of paid window (${current.endDate?.toISOString() || 'N/A'}).`
+    });
   }
 
   return resolveEffectiveMembership(userId);
@@ -375,28 +584,46 @@ const cancelOrDowngradeMembership = async ({
 /**
  * Mark membership payment failure / refund fallback cleanly
  */
-const handlePaymentRefundRevert = async ({ userId, reason = 'Payment refunded' }) => {
+const handlePaymentRefundRevert = async ({ userId, reason = 'Payment refunded', transactionId = null }) => {
   const freePlan = await MembershipPlan.findOne({ tier: MEMBERSHIP_TIERS.FREE });
   const current = await UserMembership.findOne({ user: userId });
   if (!current) return null;
 
-  if (current.tier !== MEMBERSHIP_TIERS.FREE) {
-    current.expiredFromTier = current.tier;
+  const prevTier = current.tier;
+  if (prevTier !== MEMBERSHIP_TIERS.FREE) {
+    current.expiredFromTier = prevTier;
+    current.previousTier = prevTier;
     current.tier = MEMBERSHIP_TIERS.FREE;
     current.plan = freePlan?._id || null;
+    current.planNameSnapshot = freePlan?.name || 'Free';
     current.status = MEMBERSHIP_STATUS.CANCELLED;
+    current.renewalStatus = 'cancelled';
     current.cancellationReason = reason;
     current.endDate = new Date();
+    current.nextRenewalDate = null;
     current.cancelAtPeriodEnd = false;
     current.scheduledDowngradeTier = null;
+    current.autoRenew = false;
     await current.save();
+
+    await SubscriptionLifecycleLog.create({
+      user: userId,
+      membership: current._id,
+      eventType: SUBSCRIPTION_LIFECYCLE_EVENTS.REFUNDED,
+      fromTier: prevTier,
+      toTier: MEMBERSHIP_TIERS.FREE,
+      billingCycle: current.billingCycle,
+      source: 'webhook',
+      transactionId,
+      notes: reason
+    });
   }
 
   return current.toObject();
 };
 
 /**
- * Administrator: Update configurable plan limits and pricing (protected by ADMIN/SUPER_ADMIN)
+ * Administrator: Update configurable plan limits, durations, entitlements, and pricing
  */
 const adminUpdateMembershipPlan = async ({ tier, updates, adminId }) => {
   await ensureDefaultPlans();
@@ -406,12 +633,8 @@ const adminUpdateMembershipPlan = async ({ tier, updates, adminId }) => {
     throw new ApiError(404, `Membership plan '${tier}' not found.`);
   }
 
-  // Guard: Free plan MUST strictly remain 1 eligible download/day and 0 price
   if (normalized === MEMBERSHIP_TIERS.FREE) {
-    if (
-      updates.dailyDownloadLimit !== undefined &&
-      Number(updates.dailyDownloadLimit) !== 1
-    ) {
+    if (updates.dailyDownloadLimit !== undefined && Number(updates.dailyDownloadLimit) !== 1) {
       throw new ApiError(400, 'Free plan daily download limit is fixed at 1 per day.');
     }
     if (updates.priceInPaise !== undefined && Number(updates.priceInPaise) !== 0) {
@@ -427,10 +650,23 @@ const adminUpdateMembershipPlan = async ({ tier, updates, adminId }) => {
     'billingCycleDays',
     'dailyDownloadLimit',
     'monthlyDownloadLimit',
+    'dailyWatchLimitMinutes',
     'maxConcurrentDownloads',
     'maxDevices',
+    'maxStreamingQuality',
+    'allowedStreamingQualities',
     'allowedQualities',
+    'premiumContentAccess',
+    'allowedContentTiers',
+    'courseAccess',
+    'priorityAccess',
+    'adFree',
+    'fasterStreamingPriority',
+    'renewalPolicy',
+    'upgradePolicy',
+    'downgradePolicy',
     'features',
+    'isRecommended',
     'isActive',
     'razorpayPlanId',
     'isDefaultPlaceholder'
@@ -442,6 +678,24 @@ const adminUpdateMembershipPlan = async ({ tier, updates, adminId }) => {
     }
   }
 
+  // Merge monthly / quarterly / yearly billing durations cleanly
+  if (updates.billingDurations && typeof updates.billingDurations === 'object') {
+    for (const cycle of Object.values(BILLING_CYCLES)) {
+      if (updates.billingDurations[cycle]) {
+        plan.billingDurations[cycle] = {
+          ...(plan.billingDurations[cycle]?.toObject?.() || plan.billingDurations[cycle] || {}),
+          ...updates.billingDurations[cycle]
+        };
+      }
+    }
+    // Keep top-level monthly price synced
+    if (plan.billingDurations.monthly?.priceInPaise !== undefined) {
+      plan.priceInPaise = Number(plan.billingDurations.monthly.priceInPaise);
+    }
+  } else if (updates.priceInPaise !== undefined && plan.billingDurations?.monthly) {
+    plan.billingDurations.monthly.priceInPaise = Number(updates.priceInPaise);
+  }
+
   if (plan.monthlyDownloadLimit < plan.dailyDownloadLimit) {
     throw new ApiError(
       400,
@@ -450,11 +704,11 @@ const adminUpdateMembershipPlan = async ({ tier, updates, adminId }) => {
   }
 
   plan.updatedBy = adminId;
-  // Clear placeholder flag if admin updated paid limits/price explicitly unless forced true
   if (
     normalized !== MEMBERSHIP_TIERS.FREE &&
     updates.isDefaultPlaceholder === undefined &&
     (updates.priceInPaise !== undefined ||
+      updates.billingDurations !== undefined ||
       updates.dailyDownloadLimit !== undefined ||
       updates.monthlyDownloadLimit !== undefined)
   ) {
@@ -465,10 +719,13 @@ const adminUpdateMembershipPlan = async ({ tier, updates, adminId }) => {
   return plan.toObject();
 };
 
-/**
- * Administrator: Override or grant user membership (with audit trail)
- */
-const adminAssignUserMembership = async ({ userId, tier, durationDays = 30, status = MEMBERSHIP_STATUS.ACTIVE }) => {
+const adminAssignUserMembership = async ({
+  userId,
+  tier,
+  billingCycle = BILLING_CYCLES.MONTHLY,
+  durationDays = 30,
+  status = MEMBERSHIP_STATUS.ACTIVE
+}) => {
   await ensureDefaultPlans();
   const user = await User.findById(userId);
   if (!user) {
@@ -481,6 +738,7 @@ const adminAssignUserMembership = async ({ userId, tier, durationDays = 30, stat
     throw new ApiError(404, 'Target plan not found.');
   }
 
+  const prev = await UserMembership.findOne({ user: userId }).lean();
   const now = new Date();
   const endDate =
     normalizedTier === MEMBERSHIP_TIERS.FREE
@@ -492,10 +750,14 @@ const adminAssignUserMembership = async ({ userId, tier, durationDays = 30, stat
     {
       $set: {
         plan: plan._id,
+        planNameSnapshot: plan.name,
+        previousTier: prev?.tier || MEMBERSHIP_TIERS.FREE,
         tier: normalizedTier,
+        billingCycle,
         status,
         startDate: now,
         endDate,
+        nextRenewalDate: endDate,
         cancelAtPeriodEnd: false,
         scheduledDowngradeTier: null,
         expiredFromTier: null,
@@ -505,23 +767,39 @@ const adminAssignUserMembership = async ({ userId, tier, durationDays = 30, stat
     { upsert: true, new: true }
   );
 
+  await SubscriptionLifecycleLog.create({
+    user: userId,
+    membership: updated._id,
+    eventType: SUBSCRIPTION_LIFECYCLE_EVENTS.ADMIN_OVERRIDE,
+    fromTier: prev?.tier || MEMBERSHIP_TIERS.FREE,
+    toTier: normalizedTier,
+    billingCycle,
+    source: 'admin',
+    notes: `Administrator updated user tier to ${normalizedTier} (${status}).`
+  });
+
   return updated.toObject();
 };
 
-/**
- * Fetch user's Razorpay payment transaction history
- */
 const getUserPaymentHistory = async (userId, { page = 1, limit = 20 } = {}) => {
   const skip = (Math.max(1, Number(page)) - 1) * Math.min(50, Math.max(1, Number(limit)));
   const lim = Math.min(50, Math.max(1, Number(limit)));
 
   const [items, total] = await Promise.all([
-    PaymentTransaction.find({ user: userId })
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(lim)
-      .lean(),
+    PaymentTransaction.find({ user: userId }).sort({ createdAt: -1 }).skip(skip).limit(lim).lean(),
     PaymentTransaction.countDocuments({ user: userId })
+  ]);
+
+  return { items, total, page: Number(page), limit: lim };
+};
+
+const getUserLifecycleLogs = async (userId, { page = 1, limit = 20 } = {}) => {
+  const skip = (Math.max(1, Number(page)) - 1) * Math.min(50, Math.max(1, Number(limit)));
+  const lim = Math.min(50, Math.max(1, Number(limit)));
+
+  const [items, total] = await Promise.all([
+    SubscriptionLifecycleLog.find({ user: userId }).sort({ createdAt: -1 }).skip(skip).limit(lim).lean(),
+    SubscriptionLifecycleLog.countDocuments({ user: userId })
   ]);
 
   return { items, total, page: Number(page), limit: lim };
@@ -530,6 +808,7 @@ const getUserPaymentHistory = async (userId, { page = 1, limit = 20 } = {}) => {
 module.exports = {
   TIER_RANK,
   DEFAULT_PLANS,
+  getDurationPricing,
   ensureDefaultPlans,
   listMembershipPlans,
   getPlanByTier,
@@ -540,5 +819,6 @@ module.exports = {
   handlePaymentRefundRevert,
   adminUpdateMembershipPlan,
   adminAssignUserMembership,
-  getUserPaymentHistory
+  getUserPaymentHistory,
+  getUserLifecycleLogs
 };

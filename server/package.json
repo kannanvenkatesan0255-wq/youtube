@@ -20,7 +20,8 @@
     "test:playback": "node src/tests/playback.test.js",
     "test:video": "node src/tests/video.test.js",
     "test:auth": "node src/tests/auth.test.js",
-    "test:downloads": "node src/tests/downloads_subscriptions.test.js"
+    "test:downloads": "node src/tests/downloads_subscriptions.test.js",
+    "test:subscriptions": "node src/tests/subscriptions_full.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -37,6 +38,7 @@
     "morgan": "^1.10.0",
     "multer": "^2.5.0",
     "nodemailer": "^10.5.0",
+    "pdfkit": "^0.21.0",
     "razorpay": "^2.9.8",
     "socket.io": "^4.8.4"
   },

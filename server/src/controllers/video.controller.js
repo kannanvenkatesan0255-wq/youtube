@@ -14,6 +14,12 @@ const {
   isCloudinaryConfigured
 } = require('../services/cloudinary.service');
 const { recordEvent } = require('../services/analytics.service');
+const {
+  evaluateVideoPlaybackEntitlements,
+  recordDailyWatchUsage,
+  getDailyWatchSnapshot
+} = require('../services/entitlement.service');
+const { resolveEffectiveMembership, getDownloadPolicySettings } = require('../services/membership.service');
 const { logger } = require('../utils/logger');
 const {
   VIDEO_VISIBILITY,
@@ -131,7 +137,10 @@ const createVideo = async (req, res, next) => {
       channel: channelId,
       owner: req.user._id,
       isPublished: visibility !== 'private',
-      allowDownload: req.body.allowDownload !== undefined ? Boolean(req.body.allowDownload) : true
+      allowDownload: req.body.allowDownload !== undefined ? Boolean(req.body.allowDownload) : true,
+      requiredTier: req.body.requiredTier || 'free',
+      isPremium: Boolean(req.body.isPremium || (req.body.requiredTier && req.body.requiredTier !== 'free')),
+      isPriorityContent: Boolean(req.body.isPriorityContent)
     });
 
     await video.save();
@@ -381,9 +390,25 @@ const getVideoById = async (req, res, next) => {
       }
     }
 
-    // 2. Unlisted & Public videos are accessible directly by URL
+    // 2. Unlisted & Public videos inspect entitlements so direct GET never leaks premium media URLs
+    const entitlements = await evaluateVideoPlaybackEntitlements({
+      user: req.user || null,
+      video
+    });
+
+    const videoObj = video.toObject();
+    if (!entitlements.allowed) {
+      delete videoObj.videoUrl;
+      delete videoObj.hlsUrl;
+      videoObj.isLocked = true;
+      videoObj.lockCode = entitlements.lockCode;
+      videoObj.lockReason = entitlements.lockReason;
+    } else {
+      videoObj.entitlements = entitlements;
+    }
+
     return res.status(200).json(
-      ApiResponse.success(video, 'Video details retrieved successfully.')
+      ApiResponse.success(videoObj, 'Video details retrieved successfully.')
     );
   } catch (error) {
     next(error);
@@ -422,6 +447,12 @@ const updateVideo = async (req, res, next) => {
     if (language !== undefined) video.language = language;
     if (location !== undefined) video.location = location;
     if (req.body.allowDownload !== undefined) video.allowDownload = Boolean(req.body.allowDownload);
+    if (req.body.requiredTier !== undefined) {
+      video.requiredTier = req.body.requiredTier;
+      video.isPremium = req.body.requiredTier !== 'free';
+    }
+    if (req.body.isPremium !== undefined) video.isPremium = Boolean(req.body.isPremium);
+    if (req.body.isPriorityContent !== undefined) video.isPriorityContent = Boolean(req.body.isPriorityContent);
 
     await video.save();
 
@@ -611,6 +642,24 @@ const getPlaybackInfo = async (req, res, next) => {
       return next(new ApiError(422, 'Video processing failed and media is unavailable for playback.'));
     }
 
+    // Enforce centralized subscription entitlements (tier, courses, daily watch-time, streaming quality, ad-free)
+    const entitlements = await evaluateVideoPlaybackEntitlements({
+      user: req.user || null,
+      video
+    });
+
+    if (!entitlements.allowed) {
+      return next(
+        new ApiError(entitlements.statusCode || 403, entitlements.lockReason, [
+          {
+            code: entitlements.lockCode,
+            requiredTier: entitlements.requiredTier,
+            effectiveTier: entitlements.effectiveTier
+          }
+        ])
+      );
+    }
+
     // Resolve or generate adaptive HLS URL
     const hlsUrl = video.hlsUrl || generateHlsUrl(video.publicId, video.videoUrl);
 
@@ -637,6 +686,10 @@ const getPlaybackInfo = async (req, res, next) => {
       visibility: video.visibility,
       processingStatus: video.processingStatus,
       allowDownload: video.allowDownload !== false,
+      requiredTier: video.requiredTier || 'free',
+      isPremium: Boolean(video.isPremium || (video.requiredTier && video.requiredTier !== 'free')),
+      isPriorityContent: Boolean(video.isPriorityContent),
+      entitlements,
       channel: video.channel,
       owner: video.owner,
       isOwner: req.user ? (video.owner._id?.equals(req.user._id) || video.owner.equals(req.user._id)) : false,
@@ -775,22 +828,44 @@ const savePlaybackProgress = async (req, res, next) => {
       }
     }
 
+    const existingHistory = await WatchHistory.findOne({ user: req.user._id, video: id }).lean();
     const watchedSeconds = Math.max(0, Math.floor(progress));
+    const deltaSeconds = req.body.deltaSeconds !== undefined
+      ? Math.max(0, Math.floor(req.body.deltaSeconds))
+      : Math.max(0, watchedSeconds - (existingHistory?.watchedSeconds || 0));
     const totalDuration = Math.max(0, Math.floor(duration || video.duration || 0));
     const completed = totalDuration > 0 ? (watchedSeconds / totalDuration >= 0.9) : false;
 
-    const history = await WatchHistory.findOneAndUpdate(
-      { user: req.user._id, video: id },
-      {
-        $set: {
-          watchedSeconds,
-          duration: totalDuration,
-          completed,
-          lastWatchedAt: new Date()
-        }
-      },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
-    );
+    const [history, policy, resolvedMembership] = await Promise.all([
+      WatchHistory.findOneAndUpdate(
+        { user: req.user._id, video: id },
+        {
+          $set: {
+            watchedSeconds,
+            duration: totalDuration,
+            completed,
+            lastWatchedAt: new Date()
+          }
+        },
+        { upsert: true, new: true, setDefaultsOnInsert: true }
+      ),
+      getDownloadPolicySettings(),
+      resolveEffectiveMembership(req.user._id)
+    ]);
+
+    if (deltaSeconds > 0) {
+      await recordDailyWatchUsage({
+        userId: req.user._id,
+        deltaSeconds,
+        timezone: policy?.platformTimezone || 'UTC'
+      });
+    }
+
+    const watchSnapshot = await getDailyWatchSnapshot({
+      userId: req.user._id,
+      plan: resolvedMembership.effectivePlan,
+      policy
+    });
 
     if (video.channel) {
       if (watchedSeconds > 0) {
@@ -822,7 +897,8 @@ const savePlaybackProgress = async (req, res, next) => {
           progress: history.watchedSeconds,
           duration: history.duration,
           completed: history.completed,
-          lastWatchedAt: history.lastWatchedAt
+          lastWatchedAt: history.lastWatchedAt,
+          watchSnapshot
         },
         'Playback progress saved successfully.'
       )

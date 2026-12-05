@@ -160,6 +160,27 @@ export const adminService = {
 
   overrideUserMembership: async (userId, data) => {
     return api.patch(`/admin/users/${userId}/membership`, data);
+  },
+
+  // 12. Comprehensive Subscription Management & Lifecycle Audits
+  getSubscriptionsOverview: async () => {
+    return api.get('/admin/subscriptions/overview');
+  },
+
+  getSubscriptionsList: async (params = {}) => {
+    return api.get('/admin/subscriptions', { params });
+  },
+
+  getSubscriptionLifecycleLogs: async (params = {}) => {
+    return api.get('/admin/subscriptions/lifecycle', { params });
+  },
+
+  getInvoices: async (params = {}) => {
+    return api.get('/admin/invoices', { params });
+  },
+
+  getEmailJobs: async (params = {}) => {
+    return api.get('/admin/emails', { params });
   }
 };
 

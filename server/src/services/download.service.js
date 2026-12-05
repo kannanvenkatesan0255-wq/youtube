@@ -26,6 +26,7 @@ const {
   DOWNLOAD_ELIGIBILITY_CODES
 } = require('../constants/appConstants');
 const {
+  TIER_RANK,
   resolveEffectiveMembership,
   getDownloadPolicySettings
 } = require('./membership.service');
@@ -300,6 +301,19 @@ const checkDownloadEligibility = async ({ userId, videoId, requestedQuality }) =
       statusCode: videoEval.statusCode,
       code: videoEval.code,
       message: videoEval.message,
+      quota,
+      membership
+    };
+  }
+
+  // Enforce subscription tier entitlement on premium / exclusive videos before download
+  const requiredTier = videoEval.video.requiredTier || 'free';
+  if (!videoEval.isOwner && (TIER_RANK[effectivePlan.tier] ?? 0) < (TIER_RANK[requiredTier] ?? 0)) {
+    return {
+      eligible: false,
+      statusCode: 403,
+      code: 'SUBSCRIPTION_TIER_REQUIRED',
+      message: `Downloading this video requires a ${requiredTier.toUpperCase()} membership or higher.`,
       quota,
       membership
     };

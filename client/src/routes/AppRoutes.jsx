@@ -56,8 +56,11 @@ const AdminAnalyticsPage = lazy(() => import('../pages/admin/AdminAnalyticsPage'
 const AdminSettingsPage = lazy(() => import('../pages/admin/AdminSettingsPage'));
 const AdminAnnouncementsPage = lazy(() => import('../pages/admin/AdminAnnouncementsPage'));
 const AdminDownloadsPage = lazy(() => import('../pages/admin/AdminDownloadsPage'));
+const AdminSubscriptionsPage = lazy(() => import('../pages/admin/AdminSubscriptionsPage'));
 const PlansPage = lazy(() => import('../pages/PlansPage'));
+const SubscriptionDashboardPage = lazy(() => import('../pages/SubscriptionDashboardPage'));
 const DownloadsPage = lazy(() => import('../pages/DownloadsPage'));
+const CoursesPage = lazy(() => import('../pages/CoursesPage'));
 
 const PageFallback = () => (
   <div className="min-h-[50vh] flex flex-col items-center justify-center">
@@ -92,6 +95,7 @@ export const AppRoutes = () => {
               <Route path="/admin/settings" element={<AdminSettingsPage />} />
               <Route path="/admin/announcements" element={<AdminAnnouncementsPage />} />
               <Route path="/admin/downloads" element={<AdminDownloadsPage />} />
+              <Route path="/admin/subscriptions" element={<AdminSubscriptionsPage />} />
               <Route path="*" element={<NotFoundPage />} />
             </Routes>
           </Suspense>
@@ -222,7 +226,17 @@ export const AppRoutes = () => {
           <Route path="/history" element={<WatchHistoryPage />} />
           <Route path="/channel/:channelId" element={<ChannelPage />} />
           <Route path="/plans" element={<PlansPage />} />
+          <Route path="/memberships" element={<PlansPage />} />
           <Route path="/subscriptions/plans" element={<PlansPage />} />
+          <Route path="/courses" element={<CoursesPage />} />
+          <Route
+            path="/subscription"
+            element={
+              <ProtectedRoute>
+                <SubscriptionDashboardPage />
+              </ProtectedRoute>
+            }
+          />
           <Route
             path="/downloads"
             element={

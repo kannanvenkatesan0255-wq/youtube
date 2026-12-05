@@ -1,7 +1,5 @@
 /**
- * Membership & Billing Controller
- * Handles subscription plans, active user membership, Razorpay order creation,
- * signature verification, webhooks, downgrades, cancellations, and billing history.
+ * Membership, Subscription Lifecycle, Razorpay Billing & Invoice Controller
  */
 const { ApiResponse } = require('../utils/apiResponse');
 const { config } = require('../config/env');
@@ -10,27 +8,42 @@ const {
   getDownloadPolicySettings,
   resolveEffectiveMembership,
   cancelOrDowngradeMembership,
-  getUserPaymentHistory
+  getUserPaymentHistory,
+  getUserLifecycleLogs
 } = require('../services/membership.service');
 const { getQuotaSnapshot } = require('../services/quota.service');
+const { getDailyWatchSnapshot } = require('../services/entitlement.service');
 const {
   createRazorpayOrder,
   verifyCheckoutPayment,
+  recordPaymentAttemptFailure,
   processWebhookEvent
 } = require('../services/razorpay.service');
+const {
+  listUserInvoices,
+  getInvoiceForDownload
+} = require('../services/invoice.service');
+const { USER_ROLES } = require('../constants/appConstants');
 
 /**
  * GET /api/memberships/plans
  */
 const getPlans = async (req, res, next) => {
   try {
-    const plans = await listMembershipPlans({ includeInactive: false });
+    const [plans, policy] = await Promise.all([
+      listMembershipPlans({ includeInactive: false }),
+      getDownloadPolicySettings()
+    ]);
+
     return res.status(200).json(
       ApiResponse.success(
         {
           plans,
           razorpayConfigured: config.razorpay.isConfigured,
-          razorpayKeyId: config.razorpay.isConfigured ? config.razorpay.keyId : null
+          razorpayTestMode: config.razorpay.isTestMode,
+          razorpayKeyId: config.razorpay.isConfigured ? config.razorpay.keyId : null,
+          smtpConfigured: config.smtp.isConfigured,
+          requirePlanConfirmationBeforePurchase: Boolean(policy?.requirePlanConfirmationBeforePurchase)
         },
         'Membership plans retrieved successfully.'
       )
@@ -50,11 +63,18 @@ const getMyMembership = async (req, res, next) => {
       getDownloadPolicySettings()
     ]);
 
-    const quota = await getQuotaSnapshot({
-      userId: req.user._id,
-      plan: resolved.effectivePlan,
-      policy
-    });
+    const [quota, watchSnapshot] = await Promise.all([
+      getQuotaSnapshot({
+        userId: req.user._id,
+        plan: resolved.effectivePlan,
+        policy
+      }),
+      getDailyWatchSnapshot({
+        userId: req.user._id,
+        plan: resolved.effectivePlan,
+        policy
+      })
+    ]);
 
     return res.status(200).json(
       ApiResponse.success(
@@ -65,9 +85,22 @@ const getMyMembership = async (req, res, next) => {
           wasExpired: resolved.wasExpired,
           previousPaidTier: resolved.previousPaidTier,
           quota,
-          razorpayConfigured: config.razorpay.isConfigured
+          watchSnapshot,
+          entitlements: {
+            maxStreamingQuality: resolved.effectivePlan.maxStreamingQuality || '480p',
+            allowedStreamingQualities: resolved.effectivePlan.allowedStreamingQualities || ['360p', '480p'],
+            premiumContentAccess: Boolean(resolved.effectivePlan.premiumContentAccess),
+            allowedContentTiers: resolved.effectivePlan.allowedContentTiers || ['free'],
+            courseAccess: Boolean(resolved.effectivePlan.courseAccess),
+            priorityAccess: Boolean(resolved.effectivePlan.priorityAccess),
+            adFree: Boolean(resolved.effectivePlan.adFree),
+            fasterStreamingPriority: Boolean(resolved.effectivePlan.fasterStreamingPriority),
+            dailyWatchLimitMinutes: Number(resolved.effectivePlan.dailyWatchLimitMinutes) || 0
+          },
+          razorpayConfigured: config.razorpay.isConfigured,
+          razorpayTestMode: config.razorpay.isTestMode
         },
-        'Active membership and download quota retrieved.'
+        'Active membership and entitlements retrieved.'
       )
     );
   } catch (err) {
@@ -80,14 +113,16 @@ const getMyMembership = async (req, res, next) => {
  */
 const createOrder = async (req, res, next) => {
   try {
-    const { tier } = req.body;
+    const { tier, billingCycle = 'monthly', enableAutoRenew = false } = req.body;
     const orderData = await createRazorpayOrder({
       user: req.user,
-      targetTier: tier
+      targetTier: tier,
+      billingCycle,
+      enableAutoRenew: Boolean(enableAutoRenew)
     });
 
     return res.status(201).json(
-      ApiResponse.created(orderData, 'Razorpay order created successfully.')
+      ApiResponse.created(orderData, 'Razorpay payment session created successfully.')
     );
   } catch (err) {
     next(err);
@@ -99,16 +134,43 @@ const createOrder = async (req, res, next) => {
  */
 const verifyPayment = async (req, res, next) => {
   try {
-    const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
+    const {
+      razorpay_order_id,
+      razorpay_subscription_id,
+      razorpay_payment_id,
+      razorpay_signature
+    } = req.body;
+
     const result = await verifyCheckoutPayment({
       userId: req.user._id,
       razorpayOrderId: razorpay_order_id,
+      razorpaySubscriptionId: razorpay_subscription_id,
       razorpayPaymentId: razorpay_payment_id,
       razorpaySignature: razorpay_signature
     });
 
     return res.status(200).json(
       ApiResponse.success(result, 'Payment verified and subscription activated.')
+    );
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * POST /api/memberships/orders/fail
+ */
+const recordOrderFailure = async (req, res, next) => {
+  try {
+    const { razorpay_order_id, status = 'failed', reason = '' } = req.body || {};
+    const tx = await recordPaymentAttemptFailure({
+      userId: req.user._id,
+      razorpayOrderId: razorpay_order_id,
+      status,
+      reason
+    });
+    return res.status(200).json(
+      ApiResponse.success({ transaction: tx }, 'Payment attempt recorded.')
     );
   } catch (err) {
     next(err);
@@ -133,7 +195,7 @@ const cancelMembership = async (req, res, next) => {
         result,
         immediate
           ? 'Subscription cancelled immediately and reverted to Free plan.'
-          : 'Subscription will cancel at the end of the current billing period.'
+          : 'Subscription will remain active until the end of the current billing period.'
       )
     );
   } catch (err) {
@@ -155,7 +217,7 @@ const downgradeMembership = async (req, res, next) => {
     });
 
     return res.status(200).json(
-      ApiResponse.success(result, 'Subscription downgrade updated.')
+      ApiResponse.success(result, 'Subscription downgrade scheduled.')
     );
   } catch (err) {
     next(err);
@@ -172,6 +234,57 @@ const getMyPayments = async (req, res, next) => {
     return res.status(200).json(
       ApiResponse.success(result, 'Payment history retrieved successfully.')
     );
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * GET /api/memberships/lifecycle
+ */
+const getMyLifecycleHistory = async (req, res, next) => {
+  try {
+    const { page = 1, limit = 20 } = req.query;
+    const result = await getUserLifecycleLogs(req.user._id, { page, limit });
+    return res.status(200).json(
+      ApiResponse.success(result, 'Subscription lifecycle log retrieved.')
+    );
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * GET /api/memberships/invoices
+ */
+const getMyInvoices = async (req, res, next) => {
+  try {
+    const { page = 1, limit = 20 } = req.query;
+    const result = await listUserInvoices(req.user._id, { page, limit });
+    return res.status(200).json(
+      ApiResponse.success(result, 'Invoices retrieved successfully.')
+    );
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * GET /api/memberships/invoices/:invoiceId/pdf
+ */
+const downloadInvoicePdf = async (req, res, next) => {
+  try {
+    const isAdmin = [USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN].includes(req.user.role);
+    const { invoice, pdfBuffer } = await getInvoiceForDownload({
+      invoiceId: req.params.invoiceId,
+      userId: req.user._id,
+      isAdmin
+    });
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${invoice.invoiceNumber}.pdf"`);
+    res.setHeader('Content-Length', String(pdfBuffer.length));
+    res.status(200).send(pdfBuffer);
   } catch (err) {
     next(err);
   }
@@ -205,8 +318,12 @@ module.exports = {
   getMyMembership,
   createOrder,
   verifyPayment,
+  recordOrderFailure,
   cancelMembership,
   downgradeMembership,
   getMyPayments,
+  getMyLifecycleHistory,
+  getMyInvoices,
+  downloadInvoicePdf,
   handleRazorpayWebhook
 };

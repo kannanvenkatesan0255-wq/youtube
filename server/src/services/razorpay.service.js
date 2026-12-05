@@ -1,18 +1,34 @@
 /**
- * Razorpay Payment & Webhook Verification Service
- * Genuine Razorpay SDK order creation, HMAC-SHA256 signature verification,
- * idempotent webhook processing, and payment-backed subscription activation.
- * Never simulates fake payments when Razorpay credentials are absent.
+ * Razorpay Payment, Subscriptions & Webhook Verification Service
+ * Supports genuine Razorpay Test Mode & Live Mode:
+ * - Orders API (`orders.create` + HMAC-SHA256 verification of `razorpay_order_id|razorpay_payment_id`)
+ * - Subscriptions API (when a Razorpay Plan ID is configured on a tier duration + HMAC `razorpay_payment_id|razorpay_subscription_id`)
+ * - Idempotent signed webhook handling + stale pending payment reconciliation
+ * - Automatic PDF invoice issuance + idempotent confirmation/failure email dispatch
  */
 const crypto = require('crypto');
 const Razorpay = require('razorpay');
 const { config } = require('../config/env');
 const { PaymentTransaction } = require('../models/PaymentTransaction');
+const { UserMembership } = require('../models/UserMembership');
 const { WebhookEvent } = require('../models/WebhookEvent');
-const { MEMBERSHIP_TIERS, PAYMENT_STATUS } = require('../constants/appConstants');
+const { SubscriptionLifecycleLog } = require('../models/SubscriptionLifecycleLog');
+const User = require('../models/User');
+const { createNotification } = require('./notification.service');
+const { issueInvoiceForTransaction } = require('./invoice.service');
+const { queueSubscriptionEmail } = require('./email.service');
+const {
+  MEMBERSHIP_TIERS,
+  PAYMENT_STATUS,
+  BILLING_CYCLES,
+  SUBSCRIPTION_LIFECYCLE_EVENTS,
+  NOTIFICATION_TYPES
+} = require('../constants/appConstants');
 const {
   TIER_RANK,
   getPlanByTier,
+  getDurationPricing,
+  getDownloadPolicySettings,
   resolveEffectiveMembership,
   activatePaidMembership,
   handlePaymentRefundRevert
@@ -21,17 +37,10 @@ const { ApiError } = require('../utils/apiError');
 
 let customClientOverride = null;
 
-/**
- * Allow automated test suites to inject a deterministic Razorpay SDK stub
- * without bypassing production HMAC verification logic.
- */
 const _setRazorpayClientForTest = (client) => {
   customClientOverride = client;
 };
 
-/**
- * Obtain configured Razorpay instance or reject cleanly with 503
- */
 const getRazorpayClient = ({ keyIdOverride, keySecretOverride } = {}) => {
   if (customClientOverride) {
     return customClientOverride;
@@ -42,7 +51,7 @@ const getRazorpayClient = ({ keyIdOverride, keySecretOverride } = {}) => {
   if (!keyId || !keySecret) {
     throw new ApiError(
       503,
-      'Razorpay payment gateway is not configured on this server. Administrator must configure RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET.'
+      'Razorpay payment gateway is not configured on this server. Administrator must configure RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in server/.env.'
     );
   }
 
@@ -52,9 +61,6 @@ const getRazorpayClient = ({ keyIdOverride, keySecretOverride } = {}) => {
   });
 };
 
-/**
- * Timing-safe hex HMAC SHA-256 signature verification
- */
 const verifyHmacSignature = (payload, signature, secret) => {
   if (!payload || !signature || !secret) {
     return false;
@@ -68,10 +74,101 @@ const verifyHmacSignature = (payload, signature, secret) => {
   return crypto.timingSafeEqual(sigBuf, expBuf);
 };
 
+const formatDisplayAmount = (paise, currency = 'INR') => {
+  const num = ((Number(paise) || 0) / 100).toFixed(2);
+  return `${currency} ${num}`;
+};
+
 /**
- * Create a Razorpay checkout order for subscribing, upgrading, or renewing a paid tier
+ * Shared post-capture finalizer: activates membership, issues immutable PDF invoice,
+ * sends in-app notification & transactional confirmation email.
  */
-const createRazorpayOrder = async ({ user, targetTier }) => {
+const finalizeCapturedPayment = async ({
+  tx,
+  paymentId,
+  signature = null,
+  paymentMethod = '',
+  verifiedVia = 'checkout_verify',
+  razorpaySubscriptionId = null
+}) => {
+  if (paymentId) tx.razorpayPaymentId = paymentId;
+  if (signature) tx.razorpaySignature = signature;
+  if (paymentMethod) tx.paymentMethod = paymentMethod;
+  if (razorpaySubscriptionId) tx.razorpaySubscriptionId = razorpaySubscriptionId;
+  tx.status = PAYMENT_STATUS.CAPTURED;
+  tx.verificationStatus = 'verified';
+  tx.verifiedVia = verifiedVia;
+  tx.capturedAt = tx.capturedAt || new Date();
+  await tx.save();
+
+  const activated = await activatePaidMembership({
+    userId: tx.user,
+    planTier: tx.planTier,
+    billingCycle: tx.billingCycle || BILLING_CYCLES.MONTHLY,
+    validityDays: tx.validityDays || 30,
+    paymentTransactionId: tx._id,
+    razorpaySubscriptionId: razorpaySubscriptionId || tx.razorpaySubscriptionId,
+    source: verifiedVia === 'webhook' ? 'webhook' : 'checkout'
+  });
+
+  const invoice = await issueInvoiceForTransaction({
+    transaction: tx,
+    membership: activated.membership,
+    plan: activated.plan
+  });
+
+  await createNotification({
+    recipient: tx.user,
+    type: NOTIFICATION_TYPES.SYSTEM,
+    title: `${activated.plan.name} Membership Activated`,
+    message: `Your ${activated.plan.name} (${tx.billingCycle}) subscription is active until ${new Date(activated.membership.endDate).toDateString()}. Invoice: ${invoice.invoiceNumber}.`,
+    link: '/subscription'
+  }).catch(() => {});
+
+  const user = await User.findById(tx.user).select('name email').lean();
+  if (user?.email) {
+    const emailTemplate =
+      activated.eventType === SUBSCRIPTION_LIFECYCLE_EVENTS.UPGRADED
+        ? 'subscription_upgraded'
+        : activated.eventType === SUBSCRIPTION_LIFECYCLE_EVENTS.RENEWED
+          ? 'renewal_success'
+          : 'payment_success';
+
+    await queueSubscriptionEmail({
+      idempotencyKey: `tx_captured_${tx._id}`,
+      userId: tx.user,
+      toEmail: user.email,
+      templateType: emailTemplate,
+      invoiceId: invoice._id,
+      payload: {
+        userName: user.name,
+        planName: activated.plan.name,
+        planTier: activated.plan.tier,
+        billingCycle: tx.billingCycle,
+        amountDisplay: formatDisplayAmount(tx.amountInPaise, tx.currency),
+        invoiceNumber: invoice.invoiceNumber,
+        razorpayPaymentId: tx.razorpayPaymentId,
+        razorpayOrderId: tx.razorpayOrderId,
+        startDate: activated.membership.startDate,
+        expiryDate: activated.membership.endDate,
+        nextRenewalDate: activated.membership.nextRenewalDate,
+        summary: `Thank you for your payment! Your VidTube ${activated.plan.name} membership has been verified and activated.`
+      }
+    }).catch(() => {});
+  }
+
+  return {
+    transaction: tx.toObject(),
+    membership: activated.membership,
+    plan: activated.plan,
+    invoice
+  };
+};
+
+/**
+ * Create Razorpay Order (or Subscriptions API Checkout when Razorpay Plan ID configured)
+ */
+const createRazorpayOrder = async ({ user, targetTier, billingCycle = BILLING_CYCLES.MONTHLY, enableAutoRenew = false }) => {
   const normalizedTier = String(targetTier || '').toLowerCase().trim();
   if (
     !Object.values(MEMBERSHIP_TIERS).includes(normalizedTier) ||
@@ -80,12 +177,24 @@ const createRazorpayOrder = async ({ user, targetTier }) => {
     throw new ApiError(400, 'Please select a valid paid membership tier (Bronze, Silver, or Gold).');
   }
 
-  const plan = await getPlanByTier(normalizedTier);
-  if (!plan.isActive || plan.priceInPaise <= 0) {
-    throw new ApiError(400, 'Selected subscription plan is not available for purchase.');
+  const [plan, policy, current] = await Promise.all([
+    getPlanByTier(normalizedTier),
+    getDownloadPolicySettings(),
+    resolveEffectiveMembership(user._id)
+  ]);
+
+  if (policy?.requirePlanConfirmationBeforePurchase && plan.isDefaultPlaceholder) {
+    throw new ApiError(
+      400,
+      `Plan '${plan.name}' pricing/limits must be confirmed by an administrator before live checkout.`
+    );
   }
 
-  const current = await resolveEffectiveMembership(user._id);
+  const durationCfg = getDurationPricing(plan, billingCycle);
+  if (!plan.isActive || !durationCfg.isEnabled || durationCfg.priceInPaise <= 0) {
+    throw new ApiError(400, 'Selected subscription plan or billing duration is unavailable.');
+  }
+
   const currentRank = TIER_RANK[current.effectiveTier] ?? 0;
   const targetRank = TIER_RANK[normalizedTier] ?? 0;
 
@@ -97,22 +206,85 @@ const createRazorpayOrder = async ({ user, targetTier }) => {
   } else if (targetRank < currentRank) {
     throw new ApiError(
       400,
-      `Cannot purchase lower tier '${normalizedTier}' while '${current.effectiveTier}' is active. Use downgrade scheduling instead.`
+      `Cannot purchase lower tier '${normalizedTier}' while '${current.effectiveTier}' is active. Schedule a downgrade instead.`
     );
   }
 
   const razorpay = getRazorpayClient();
   const receipt = `vt_${user._id.toString().slice(-8)}_${Date.now()}`;
 
+  // If caller requests recurring & Razorpay Plan ID is configured, create genuine Razorpay Subscription
+  if (enableAutoRenew && durationCfg.razorpayPlanId && razorpay.subscriptions?.create) {
+    let sub;
+    try {
+      sub = await razorpay.subscriptions.create({
+        plan_id: durationCfg.razorpayPlanId,
+        total_count: durationCfg.billingCycle === 'yearly' ? 10 : 60,
+        customer_notify: 1,
+        notes: {
+          userId: user._id.toString(),
+          targetTier: normalizedTier,
+          billingCycle: durationCfg.billingCycle
+        }
+      });
+    } catch (err) {
+      throw new ApiError(
+        err.statusCode || 502,
+        `Unable to create Razorpay recurring subscription: ${err?.error?.description || err.message}`
+      );
+    }
+
+    const tx = await PaymentTransaction.create({
+      user: user._id,
+      membership: current.membership._id,
+      planTier: normalizedTier,
+      previousTier: current.effectiveTier,
+      billingCycle: durationCfg.billingCycle,
+      validityDays: durationCfg.validityDays,
+      actionType,
+      razorpayOrderId: sub.id,
+      razorpaySubscriptionId: sub.id,
+      amountInPaise: durationCfg.priceInPaise,
+      currency: plan.currency || 'INR',
+      status: PAYMENT_STATUS.CREATED,
+      verificationStatus: 'pending',
+      receipt,
+      metadata: { billingMode: 'razorpay_subscription', razorpayPlanId: durationCfg.razorpayPlanId }
+    });
+
+    return {
+      mode: 'subscription',
+      subscriptionId: sub.id,
+      orderId: sub.id,
+      amount: durationCfg.priceInPaise,
+      currency: plan.currency || 'INR',
+      receipt,
+      keyId: config.razorpay.keyId,
+      isTestMode: config.razorpay.isTestMode,
+      plan: {
+        tier: plan.tier,
+        name: plan.name,
+        billingCycle: durationCfg.billingCycle,
+        validityDays: durationCfg.validityDays,
+        dailyDownloadLimit: plan.dailyDownloadLimit,
+        monthlyDownloadLimit: plan.monthlyDownloadLimit
+      },
+      actionType,
+      transactionId: tx._id
+    };
+  }
+
   let order;
   try {
     order = await razorpay.orders.create({
-      amount: plan.priceInPaise,
+      amount: durationCfg.priceInPaise,
       currency: plan.currency || 'INR',
       receipt,
       notes: {
         userId: user._id.toString(),
         targetTier: normalizedTier,
+        billingCycle: durationCfg.billingCycle,
+        validityDays: String(durationCfg.validityDays),
         actionType
       }
     });
@@ -128,29 +300,37 @@ const createRazorpayOrder = async ({ user, targetTier }) => {
     membership: current.membership._id,
     planTier: normalizedTier,
     previousTier: current.effectiveTier,
+    billingCycle: durationCfg.billingCycle,
+    validityDays: durationCfg.validityDays,
     actionType,
     razorpayOrderId: order.id,
-    amountInPaise: order.amount ?? plan.priceInPaise,
+    amountInPaise: order.amount ?? durationCfg.priceInPaise,
     currency: order.currency || plan.currency || 'INR',
     status: PAYMENT_STATUS.CREATED,
+    verificationStatus: 'pending',
     receipt,
     metadata: {
-      billingCycleDays: plan.billingCycleDays,
+      billingMode: 'razorpay_order',
+      billingCycle: durationCfg.billingCycle,
+      validityDays: durationCfg.validityDays,
       dailyDownloadLimit: plan.dailyDownloadLimit,
       monthlyDownloadLimit: plan.monthlyDownloadLimit
     }
   });
 
   return {
+    mode: 'order',
     orderId: order.id,
-    amount: order.amount ?? plan.priceInPaise,
+    amount: order.amount ?? durationCfg.priceInPaise,
     currency: order.currency || plan.currency || 'INR',
     receipt,
     keyId: config.razorpay.keyId,
+    isTestMode: config.razorpay.isTestMode,
     plan: {
       tier: plan.tier,
       name: plan.name,
-      billingCycleDays: plan.billingCycleDays,
+      billingCycle: durationCfg.billingCycle,
+      validityDays: durationCfg.validityDays,
       dailyDownloadLimit: plan.dailyDownloadLimit,
       monthlyDownloadLimit: plan.monthlyDownloadLimit
     },
@@ -160,16 +340,19 @@ const createRazorpayOrder = async ({ user, targetTier }) => {
 };
 
 /**
- * Verify Razorpay checkout payment signature and activate membership
+ * Verify Razorpay checkout signature (supports both Order & Subscription HMAC formats),
+ * check order ownership & amount integrity, activate subscription, issue invoice, and send email.
  */
 const verifyCheckoutPayment = async ({
   userId,
   razorpayOrderId,
+  razorpaySubscriptionId,
   razorpayPaymentId,
   razorpaySignature,
   secretOverride
 }) => {
-  if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
+  const lookupOrderId = razorpayOrderId || razorpaySubscriptionId;
+  if (!lookupOrderId || !razorpayPaymentId || !razorpaySignature) {
     throw new ApiError(400, 'Missing required Razorpay verification parameters.');
   }
 
@@ -178,25 +361,26 @@ const verifyCheckoutPayment = async ({
     throw new ApiError(503, 'Razorpay secret is not configured on the server.');
   }
 
-  const tx = await PaymentTransaction.findOne({ razorpayOrderId });
+  const tx = await PaymentTransaction.findOne({ razorpayOrderId: lookupOrderId });
   if (!tx) {
     throw new ApiError(404, 'Payment order record not found.');
   }
 
-  // Enforce ownership: another user cannot claim someone else's Razorpay order
   if (tx.user.toString() !== userId.toString()) {
     throw new ApiError(403, 'You are not authorized to verify this payment order.');
   }
 
-  // Idempotent return if this exact payment was already verified and captured
   if (tx.status === PAYMENT_STATUS.CAPTURED && tx.razorpayPaymentId === razorpayPaymentId) {
     const resolved = await resolveEffectiveMembership(userId);
+    const { Invoice } = require('../models/Invoice');
+    const invoice = await Invoice.findOne({ transaction: tx._id }).lean();
     return {
       verified: true,
       idempotent: true,
       transaction: tx.toObject(),
       membership: resolved.membership,
-      plan: resolved.effectivePlan
+      plan: resolved.effectivePlan,
+      invoice
     };
   }
 
@@ -204,49 +388,109 @@ const verifyCheckoutPayment = async ({
     throw new ApiError(400, 'This transaction has already been refunded.');
   }
 
-  const signaturePayload = `${razorpayOrderId}|${razorpayPaymentId}`;
-  const isValid = verifyHmacSignature(signaturePayload, razorpaySignature, secret);
+  // Razorpay Orders HMAC = order_id|payment_id ; Subscriptions HMAC = payment_id|subscription_id
+  const signaturePayload = razorpaySubscriptionId && tx.razorpaySubscriptionId
+    ? `${razorpayPaymentId}|${razorpaySubscriptionId}`
+    : `${lookupOrderId}|${razorpayPaymentId}`;
 
+  const isValid = verifyHmacSignature(signaturePayload, razorpaySignature, secret);
   if (!isValid) {
     tx.status = PAYMENT_STATUS.FAILED;
+    tx.verificationStatus = 'failed';
     tx.failureReason = 'Invalid Razorpay HMAC payment signature.';
     await tx.save();
+
+    await SubscriptionLifecycleLog.create({
+      user: userId,
+      membership: tx.membership,
+      eventType: SUBSCRIPTION_LIFECYCLE_EVENTS.PAYMENT_FAILED,
+      fromTier: tx.previousTier,
+      toTier: tx.planTier,
+      billingCycle: tx.billingCycle,
+      source: 'checkout',
+      transactionId: tx._id,
+      notes: tx.failureReason
+    });
+
     throw new ApiError(400, 'Payment verification failed: invalid signature.');
   }
 
-  // Verify plan integrity matches charged order amount
   const plan = await getPlanByTier(tx.planTier);
-  if (Number(tx.amountInPaise) !== Number(plan.priceInPaise)) {
+  const durationCfg = getDurationPricing(plan, tx.billingCycle || BILLING_CYCLES.MONTHLY);
+  if (Number(tx.amountInPaise) !== Number(durationCfg.priceInPaise)) {
     tx.status = PAYMENT_STATUS.FAILED;
+    tx.verificationStatus = 'failed';
     tx.failureReason = 'Order amount mismatch with current plan pricing.';
     await tx.save();
     throw new ApiError(400, 'Payment verification failed: order amount mismatch.');
   }
 
-  tx.razorpayPaymentId = razorpayPaymentId;
-  tx.razorpaySignature = razorpaySignature;
-  tx.status = PAYMENT_STATUS.CAPTURED;
-  tx.verifiedVia = 'checkout_verify';
-  tx.capturedAt = new Date();
-  await tx.save();
-
-  const activated = await activatePaidMembership({
-    userId,
-    planTier: tx.planTier,
-    paymentTransactionId: tx._id
+  const finalized = await finalizeCapturedPayment({
+    tx,
+    paymentId: razorpayPaymentId,
+    signature: razorpaySignature,
+    verifiedVia: 'checkout_verify',
+    razorpaySubscriptionId
   });
 
   return {
     verified: true,
     idempotent: false,
-    transaction: tx.toObject(),
-    membership: activated.membership,
-    plan: activated.plan
+    ...finalized
   };
 };
 
 /**
- * Process signed Razorpay webhook events idempotently
+ * Record explicit failed or user-cancelled checkout state cleanly without removing active entitlement
+ */
+const recordPaymentAttemptFailure = async ({ userId, razorpayOrderId, status = 'failed', reason = '' }) => {
+  if (!razorpayOrderId) return null;
+  const tx = await PaymentTransaction.findOne({ razorpayOrderId, user: userId });
+  if (!tx || tx.status === PAYMENT_STATUS.CAPTURED) return tx?.toObject() || null;
+
+  tx.status = PAYMENT_STATUS.FAILED;
+  tx.verificationStatus = 'failed';
+  tx.failureReason = reason || (status === 'cancelled' ? 'Checkout cancelled by user' : 'Payment failed');
+  await tx.save();
+
+  await SubscriptionLifecycleLog.create({
+    user: userId,
+    membership: tx.membership,
+    eventType: SUBSCRIPTION_LIFECYCLE_EVENTS.PAYMENT_FAILED,
+    fromTier: tx.previousTier,
+    toTier: tx.planTier,
+    billingCycle: tx.billingCycle,
+    source: 'checkout',
+    transactionId: tx._id,
+    notes: tx.failureReason
+  });
+
+  if (status !== 'cancelled') {
+    const user = await User.findById(userId).select('name email').lean();
+    if (user?.email) {
+      await queueSubscriptionEmail({
+        idempotencyKey: `tx_failed_${tx._id}`,
+        userId,
+        toEmail: user.email,
+        templateType: 'payment_failed',
+        payload: {
+          userName: user.name,
+          planTier: tx.planTier,
+          billingCycle: tx.billingCycle,
+          amountDisplay: formatDisplayAmount(tx.amountInPaise, tx.currency),
+          razorpayOrderId: tx.razorpayOrderId,
+          reason: tx.failureReason,
+          summary: 'Your payment attempt did not complete. Your previous membership remains unchanged.'
+        }
+      }).catch(() => {});
+    }
+  }
+
+  return tx.toObject();
+};
+
+/**
+ * Process signed Razorpay webhooks idempotently
  */
 const processWebhookEvent = async ({
   rawBody,
@@ -275,14 +519,14 @@ const processWebhookEvent = async ({
   const eventType = payload.event || 'unknown';
   const paymentEntity = payload.payload?.payment?.entity || null;
   const refundEntity = payload.payload?.refund?.entity || null;
-  const orderId = paymentEntity?.order_id || refundEntity?.order_id || null;
+  const subEntity = payload.payload?.subscription?.entity || null;
+  const orderId = paymentEntity?.order_id || refundEntity?.order_id || subEntity?.id || null;
   const paymentId = paymentEntity?.id || refundEntity?.payment_id || null;
 
   const eventId =
     (eventIdHeader && String(eventIdHeader).trim()) ||
     `${eventType}:${paymentId || orderId || payloadHash.slice(0, 24)}`;
 
-  // Idempotency guard via unique eventId insert
   try {
     await WebhookEvent.create({
       provider: 'razorpay',
@@ -305,20 +549,19 @@ const processWebhookEvent = async ({
     throw err;
   }
 
-  if (eventType === 'payment.captured' && orderId) {
-    const tx = await PaymentTransaction.findOne({ razorpayOrderId: orderId });
-    if (tx && tx.status !== PAYMENT_STATUS.CAPTURED && tx.status !== PAYMENT_STATUS.REFUNDED) {
-      if (Number(paymentEntity.amount) === Number(tx.amountInPaise)) {
-        tx.razorpayPaymentId = paymentId;
-        tx.status = PAYMENT_STATUS.CAPTURED;
-        tx.verifiedVia = 'webhook';
-        tx.capturedAt = new Date();
-        await tx.save();
+  if (['payment.captured', 'payment.authorized', 'subscription.charged'].includes(eventType) && orderId) {
+    const tx = await PaymentTransaction.findOne({
+      $or: [{ razorpayOrderId: orderId }, ...(subEntity?.id ? [{ razorpaySubscriptionId: subEntity.id }] : [])]
+    });
 
-        await activatePaidMembership({
-          userId: tx.user,
-          planTier: tx.planTier,
-          paymentTransactionId: tx._id
+    if (tx && tx.status !== PAYMENT_STATUS.CAPTURED && tx.status !== PAYMENT_STATUS.REFUNDED) {
+      if (!paymentEntity || Number(paymentEntity.amount) === Number(tx.amountInPaise)) {
+        await finalizeCapturedPayment({
+          tx,
+          paymentId,
+          paymentMethod: paymentEntity?.method || '',
+          verifiedVia: 'webhook',
+          razorpaySubscriptionId: subEntity?.id || null
         });
       } else {
         await WebhookEvent.updateOne(
@@ -326,40 +569,66 @@ const processWebhookEvent = async ({
           { $set: { status: 'failed', processingNotes: 'Captured amount mismatch.' } }
         );
       }
+    } else if (!tx && subEntity?.id && paymentEntity) {
+      // Subsequent auto-renewal webhook charge for an existing Razorpay Subscription
+      const membership = await UserMembership.findOne({ razorpaySubscriptionId: subEntity.id });
+      if (membership) {
+        const plan = await getPlanByTier(membership.tier);
+        const durationCfg = getDurationPricing(plan, membership.billingCycle);
+        const renewalTx = await PaymentTransaction.create({
+          user: membership.user,
+          membership: membership._id,
+          planTier: membership.tier,
+          previousTier: membership.tier,
+          billingCycle: membership.billingCycle,
+          validityDays: durationCfg.validityDays,
+          actionType: 'renew',
+          razorpayOrderId: `sub_chg_${paymentId || Date.now()}`,
+          razorpaySubscriptionId: subEntity.id,
+          amountInPaise: paymentEntity.amount || durationCfg.priceInPaise,
+          currency: paymentEntity.currency || 'INR',
+          receipt: `ren_${Date.now()}`
+        });
+        await finalizeCapturedPayment({
+          tx: renewalTx,
+          paymentId,
+          paymentMethod: paymentEntity.method || '',
+          verifiedVia: 'webhook',
+          razorpaySubscriptionId: subEntity.id
+        });
+      }
     }
   } else if (eventType === 'payment.failed' && orderId) {
-    await PaymentTransaction.updateOne(
-      { razorpayOrderId: orderId, status: { $ne: PAYMENT_STATUS.CAPTURED } },
-      {
-        $set: {
-          status: PAYMENT_STATUS.FAILED,
-          razorpayPaymentId: paymentId || undefined,
-          failureReason:
-            paymentEntity?.error_description || paymentEntity?.error_reason || 'Payment failed'
-        }
-      }
-    );
+    const tx = await PaymentTransaction.findOne({ razorpayOrderId: orderId });
+    if (tx && tx.status !== PAYMENT_STATUS.CAPTURED) {
+      await recordPaymentAttemptFailure({
+        userId: tx.user,
+        razorpayOrderId: orderId,
+        status: 'failed',
+        reason: paymentEntity?.error_description || paymentEntity?.error_reason || 'Payment failed'
+      });
+    }
   } else if (eventType === 'refund.processed' && paymentId) {
     const tx = await PaymentTransaction.findOne({ razorpayPaymentId: paymentId });
     if (tx) {
       tx.status = PAYMENT_STATUS.REFUNDED;
+      tx.verificationStatus = 'refunded';
       tx.refundId = refundEntity?.id || null;
       tx.refundAmountInPaise = refundEntity?.amount || tx.amountInPaise;
       tx.refundedAt = new Date();
       await tx.save();
 
+      const { Invoice } = require('../models/Invoice');
+      await Invoice.updateOne({ transaction: tx._id }, { $set: { status: 'refunded', paymentStatus: 'refunded' } });
+
       await handlePaymentRefundRevert({
         userId: tx.user,
-        reason: `Refund processed (${refundEntity?.id || paymentId})`
+        reason: `Refund processed (${refundEntity?.id || paymentId})`,
+        transactionId: tx._id
       });
     }
-  } else if (
-    ['subscription.cancelled', 'subscription.halted'].includes(eventType) &&
-    payload.payload?.subscription?.entity?.id
-  ) {
-    const subId = payload.payload.subscription.entity.id;
-    const { UserMembership } = require('../models/UserMembership');
-    const membership = await UserMembership.findOne({ razorpaySubscriptionId: subId });
+  } else if (['subscription.cancelled', 'subscription.halted'].includes(eventType) && subEntity?.id) {
+    const membership = await UserMembership.findOne({ razorpaySubscriptionId: subEntity.id });
     if (membership) {
       await handlePaymentRefundRevert({
         userId: membership.user,
@@ -376,11 +645,54 @@ const processWebhookEvent = async ({
   };
 };
 
+/**
+ * Reconcile stale pending orders against Razorpay Orders API when keys are configured
+ */
+const reconcilePendingPayments = async ({ limit = 15 } = {}) => {
+  if (!config.razorpay.isConfigured && !customClientOverride) {
+    return { skipped: true, reconciled: 0 };
+  }
+  const razorpay = getRazorpayClient();
+  const staleCutoff = new Date(Date.now() - 2 * 60 * 1000);
+  const pendingTxs = await PaymentTransaction.find({
+    status: PAYMENT_STATUS.CREATED,
+    createdAt: { $lte: staleCutoff }
+  }).limit(limit);
+
+  let reconciled = 0;
+  for (const tx of pendingTxs) {
+    try {
+      if (!razorpay.orders?.fetchPayments) continue;
+      const resp = await razorpay.orders.fetchPayments(tx.razorpayOrderId);
+      const payments = resp?.items || [];
+      const captured = payments.find(
+        (p) => p.status === 'captured' && Number(p.amount) === Number(tx.amountInPaise)
+      );
+      if (captured) {
+        await finalizeCapturedPayment({
+          tx,
+          paymentId: captured.id,
+          paymentMethod: captured.method || '',
+          verifiedVia: 'reconciliation'
+        });
+        reconciled += 1;
+      }
+    } catch (err) {
+      console.warn(`Pending payment reconciliation skipped for ${tx.razorpayOrderId}:`, err.message);
+    }
+  }
+
+  return { skipped: false, checked: pendingTxs.length, reconciled };
+};
+
 module.exports = {
   getRazorpayClient,
   verifyHmacSignature,
   createRazorpayOrder,
   verifyCheckoutPayment,
+  recordPaymentAttemptFailure,
   processWebhookEvent,
+  reconcilePendingPayments,
+  finalizeCapturedPayment,
   _setRazorpayClientForTest
 };

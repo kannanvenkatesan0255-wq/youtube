@@ -101,7 +101,19 @@ const config = {
     webhookSecret: (process.env.RAZORPAY_WEBHOOK_SECRET || '').trim(),
     get isConfigured() {
       return Boolean(this.keyId && this.keySecret);
+    },
+    get isTestMode() {
+      return this.keyId.startsWith('rzp_test_');
     }
+  },
+
+  // Subscription Lifecycle, Invoices & Support Configuration
+  subscriptions: {
+    supportEmail: (process.env.SUPPORT_EMAIL || process.env.SMTP_FROM || 'support@vidtube.local').trim(),
+    platformName: (process.env.PLATFORM_NAME || 'VidTube').trim(),
+    expirySweepIntervalMs: Math.max(30000, parseInt(process.env.SUBSCRIPTION_SWEEP_INTERVAL_MS, 10) || 60000),
+    emailRetryIntervalMs: Math.max(30000, parseInt(process.env.EMAIL_RETRY_INTERVAL_MS, 10) || 60000),
+    reminderDaysBeforeExpiry: Math.max(1, parseInt(process.env.RENEWAL_REMINDER_DAYS, 10) || 3)
   },
 
   // Subscription-Based Video Download Configuration

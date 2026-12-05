@@ -38,7 +38,12 @@ const {
   revokeDownloadSession,
   getAdminPaymentTransactions,
   updateAdminMembershipPlan,
-  overrideAdminUserMembership
+  overrideAdminUserMembership,
+  getAdminSubscriptionsOverview,
+  getAdminSubscriptionsList,
+  getAdminSubscriptionLifecycleLogs,
+  getAdminInvoices,
+  getAdminEmailJobs
 } = require('../controllers/admin.controller');
 
 const router = Router();
@@ -104,5 +109,10 @@ router.patch('/downloads/sessions/:sessionId/revoke', revokeDownloadSession);
 router.get('/payments', getAdminPaymentTransactions);
 router.patch('/plans/:tier', updateAdminMembershipPlan);
 router.patch('/users/:userId/membership', overrideAdminUserMembership);
+router.get('/subscriptions/overview', getAdminSubscriptionsOverview);
+router.get('/subscriptions', getAdminSubscriptionsList);
+router.get('/subscriptions/lifecycle', getAdminSubscriptionLifecycleLogs);
+router.get('/invoices', getAdminInvoices);
+router.get('/emails', getAdminEmailJobs);
 
 module.exports = router;

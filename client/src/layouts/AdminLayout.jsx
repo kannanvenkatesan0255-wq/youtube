@@ -28,7 +28,8 @@ import {
   X,
   LogOut,
   ChevronDown,
-  Download
+  Download,
+  Crown
 } from 'lucide-react';
 
 export const AdminLayout = ({ children }) => {
@@ -125,8 +126,13 @@ export const AdminLayout = ({ children }) => {
         ...(user?.role !== 'moderator'
           ? [
               {
+                to: '/admin/subscriptions',
+                label: 'Subscriptions & Plans',
+                icon: <Crown className="w-4 h-4 text-amber-500" />
+              },
+              {
                 to: '/admin/downloads',
-                label: 'Plans & Downloads',
+                label: 'Downloads Audit',
                 icon: <Download className="w-4 h-4 text-blue-500" />
               }
             ]

@@ -1,9 +1,14 @@
 /**
  * User Membership Model
- * Tracks active/historical subscription tier, billing validity, renewals, cancellations, and scheduled downgrades
+ * Tracks active/historical subscription tier, billing duration, snapshots,
+ * renewal policy, cancellations, scheduled downgrades, and automated expiry tracking.
  */
 const mongoose = require('mongoose');
-const { MEMBERSHIP_TIERS, MEMBERSHIP_STATUS } = require('../constants/appConstants');
+const {
+  MEMBERSHIP_TIERS,
+  MEMBERSHIP_STATUS,
+  BILLING_CYCLES
+} = require('../constants/appConstants');
 
 const userMembershipSchema = new mongoose.Schema(
   {
@@ -18,11 +23,25 @@ const userMembershipSchema = new mongoose.Schema(
       ref: 'MembershipPlan',
       default: null
     },
+    planNameSnapshot: {
+      type: String,
+      default: 'Free'
+    },
     tier: {
       type: String,
       enum: Object.values(MEMBERSHIP_TIERS),
       default: MEMBERSHIP_TIERS.FREE,
       required: true
+    },
+    previousTier: {
+      type: String,
+      enum: [null, ...Object.values(MEMBERSHIP_TIERS)],
+      default: null
+    },
+    billingCycle: {
+      type: String,
+      enum: Object.values(BILLING_CYCLES),
+      default: BILLING_CYCLES.MONTHLY
     },
     status: {
       type: String,
@@ -37,6 +56,15 @@ const userMembershipSchema = new mongoose.Schema(
     endDate: {
       type: Date,
       default: null
+    },
+    nextRenewalDate: {
+      type: Date,
+      default: null
+    },
+    renewalStatus: {
+      type: String,
+      enum: ['none', 'manual', 'scheduled', 'past_due', 'cancelled'],
+      default: 'none'
     },
     cancelAtPeriodEnd: {
       type: Boolean,
@@ -67,6 +95,10 @@ const userMembershipSchema = new mongoose.Schema(
       type: String,
       default: null
     },
+    razorpayPlanId: {
+      type: String,
+      default: null
+    },
     lastPayment: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'PaymentTransaction',
@@ -74,6 +106,14 @@ const userMembershipSchema = new mongoose.Schema(
     },
     expiredFromTier: {
       type: String,
+      default: null
+    },
+    lastReminderSentAt: {
+      type: Date,
+      default: null
+    },
+    lastExpiryNotifiedAt: {
+      type: Date,
       default: null
     },
     lastStatusCheckedAt: {
@@ -88,6 +128,7 @@ const userMembershipSchema = new mongoose.Schema(
 
 userMembershipSchema.index({ tier: 1, status: 1 });
 userMembershipSchema.index({ endDate: 1, status: 1 });
+userMembershipSchema.index({ razorpaySubscriptionId: 1 });
 
 const UserMembership = mongoose.model('UserMembership', userMembershipSchema);
 

@@ -765,7 +765,18 @@ npm run test:phase8 --workspace=server
 npm run test:phase9 --workspace=server
 npm run test:comments --workspace=server
 npm run test:downloads --workspace=server
+npm run test:subscriptions --workspace=server
 ```
+
+---
+
+## 💳 Complete Subscription, Razorpay Membership, Invoices & Premium Access System
+
+- **Four Configurable Tiers (`Free`, `Bronze`, `Silver`, `Gold`)**: Monthly, Quarterly, and Yearly durations managed in `/plans` (alias `/memberships`) and `/admin/subscriptions`.
+- **Dedicated User Pages**: `/subscription` (active tier, entitlements, watch/download limits, PDF invoice downloads, billing & lifecycle history), `/courses` (Silver/Gold exclusive course catalog), `/downloads` (quota-enforced downloads & devices).
+- **Razorpay Test Mode & Webhooks**: Supports Razorpay Orders API (`razorpay_order_id|razorpay_payment_id`) and Subscriptions API (`razorpay_payment_id|razorpay_subscription_id` when Razorpay Plan IDs exist), idempotent webhooks (`/api/webhooks/razorpay`), and pending payment reconciliation. Configure `RAZORPAY_KEY_ID=rzp_test_...`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` in `server/.env`.
+- **Invoices, Email Retries & Background Expiry Scheduler**: Generates downloadable binary PDF invoices (`pdfkit`), queues retryable transactional confirmation/failure/expiry emails (`EmailJob` via configured SMTP), and automatically downgrades expired memberships back to Free preserving user history, playlists, downloads, and invoices.
+- Architecture documentation: [`docs/SUBSCRIPTIONS_MEMBERSHIP_ARCHITECTURE.md`](docs/SUBSCRIPTIONS_MEMBERSHIP_ARCHITECTURE.md).
 
 ---
 

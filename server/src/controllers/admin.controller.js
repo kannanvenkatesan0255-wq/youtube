@@ -362,6 +362,51 @@ const overrideAdminUserMembership = async (req, res, next) => {
   }
 };
 
+const getAdminSubscriptionsOverview = async (req, res, next) => {
+  try {
+    const result = await adminService.getAdminSubscriptionsOverview();
+    return res.status(200).json(ApiResponse.success(result, 'Subscription overview retrieved.'));
+  } catch (err) {
+    next(err);
+  }
+};
+
+const getAdminSubscriptionsList = async (req, res, next) => {
+  try {
+    const result = await adminService.getAdminSubscriptionsList(req.query);
+    return res.status(200).json(ApiResponse.success(result, 'Subscriptions list retrieved.'));
+  } catch (err) {
+    next(err);
+  }
+};
+
+const getAdminSubscriptionLifecycleLogs = async (req, res, next) => {
+  try {
+    const result = await adminService.getAdminSubscriptionLifecycleLogs(req.query);
+    return res.status(200).json(ApiResponse.success(result, 'Subscription lifecycle logs retrieved.'));
+  } catch (err) {
+    next(err);
+  }
+};
+
+const getAdminInvoices = async (req, res, next) => {
+  try {
+    const result = await adminService.getAdminInvoices(req.query);
+    return res.status(200).json(ApiResponse.success(result, 'Invoices retrieved.'));
+  } catch (err) {
+    next(err);
+  }
+};
+
+const getAdminEmailJobs = async (req, res, next) => {
+  try {
+    const result = await adminService.getAdminEmailJobs(req.query);
+    return res.status(200).json(ApiResponse.success(result, 'Email jobs retrieved.'));
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
   getDashboard,
   getUsers,
@@ -398,5 +443,10 @@ module.exports = {
   revokeDownloadSession,
   getAdminPaymentTransactions,
   updateAdminMembershipPlan,
-  overrideAdminUserMembership
+  overrideAdminUserMembership,
+  getAdminSubscriptionsOverview,
+  getAdminSubscriptionsList,
+  getAdminSubscriptionLifecycleLogs,
+  getAdminInvoices,
+  getAdminEmailJobs
 };

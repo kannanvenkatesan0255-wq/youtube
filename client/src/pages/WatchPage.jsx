@@ -110,6 +110,7 @@ export const WatchPage = () => {
         }
       } catch (err) {
         if (!isMounted) return;
+        const errMeta = err.response?.data?.errors?.[0] || {};
         const msg =
           err.response?.data?.message ||
           (err.response?.status === 403
@@ -117,7 +118,9 @@ export const WatchPage = () => {
             : 'Video could not be loaded.');
         setError({
           status: err.response?.status || 500,
-          message: msg
+          message: msg,
+          code: errMeta.code || null,
+          requiredTier: errMeta.requiredTier || null
         });
       } finally {
         if (isMounted) setLoading(false);
@@ -309,23 +312,42 @@ export const WatchPage = () => {
     );
   }
 
-  // Error State (e.g. 403 Private Video or 404 Not Found)
+  // Error / Premium Tier Lock State
   if (error || !video) {
+    const isTierLocked = [
+      'SUBSCRIPTION_TIER_REQUIRED',
+      'AUTH_REQUIRED_FOR_PREMIUM',
+      'COURSE_ACCESS_REQUIRED',
+      'DAILY_WATCH_LIMIT_EXCEEDED'
+    ].includes(error?.code);
+
     return (
       <div className="w-full max-w-2xl mx-auto px-4 py-20 text-center">
         <div className="w-16 h-16 rounded-2xl bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center mx-auto mb-4 text-[#FF0033]">
           <AlertCircle className="w-8 h-8" />
         </div>
-        <h2 className="text-xl font-bold mb-2">Video Unavailable</h2>
+        <h2 className="text-xl font-bold mb-2">
+          {isTierLocked ? 'Subscription Membership Required' : 'Video Unavailable'}
+        </h2>
         <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-6">
           {error?.message || 'The requested video could not be found or has been removed.'}
         </p>
-        <Link
-          to="/"
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#FF0033] text-white text-xs font-semibold hover:bg-[#d9002c] transition shadow-md"
-        >
-          Return to VidTube Home
-        </Link>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          {isTierLocked && (
+            <Link
+              to="/plans"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition shadow-md"
+            >
+              Upgrade Membership
+            </Link>
+          )}
+          <Link
+            to="/"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#FF0033] text-white text-xs font-semibold hover:bg-[#d9002c] transition shadow-md"
+          >
+            Return to VidTube Home
+          </Link>
+        </div>
       </div>
     );
   }
@@ -358,6 +380,7 @@ export const WatchPage = () => {
               poster={video.thumbnailUrl}
               title={video.title}
               initialTime={initialTime}
+              maxStreamingQuality={video.entitlements?.maxStreamingQuality || 'auto'}
               isTheaterMode={true}
               onToggleTheater={() => setIsTheaterMode(false)}
               onTimeUpdate={handleTimeUpdate}
@@ -381,6 +404,7 @@ export const WatchPage = () => {
                   poster={video.thumbnailUrl}
                   title={video.title}
                   initialTime={initialTime}
+                  maxStreamingQuality={video.entitlements?.maxStreamingQuality || 'auto'}
                   isTheaterMode={false}
                   onToggleTheater={() => setIsTheaterMode(true)}
                   onTimeUpdate={handleTimeUpdate}

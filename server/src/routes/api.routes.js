@@ -24,6 +24,7 @@ const reportRoutes = require('./report.routes');
 const membershipRoutes = require('./membership.routes');
 const downloadRoutes = require('./download.routes');
 const webhookRoutes = require('./webhook.routes');
+const courseRoutes = require('./course.routes');
 const { getActiveAnnouncement } = require('../controllers/admin.controller');
 
 const router = Router();
@@ -70,6 +71,7 @@ router.use('/memberships', membershipRoutes);
 router.use('/billing', membershipRoutes);
 router.use('/downloads', downloadRoutes);
 router.use('/webhooks', webhookRoutes);
+router.use('/courses', courseRoutes);
 
 /**
  * Architectural Module Placeholders for Subsequent Phases

@@ -1,24 +1,25 @@
 /**
- * VidTube Subscription Plans & Razorpay Checkout Page
- * Displays Free, Bronze, Silver, and Gold tiers, active membership status,
- * billing history, downgrade/cancellation controls, and genuine Razorpay checkout.
+ * VidTube Subscription Plans Comparison & Razorpay Checkout Page (/subscriptions & /plans)
+ * Supports Monthly / Quarterly / Yearly billing durations, side-by-side feature comparison table,
+ * recommended business-rule badge, upgrade/renew/downgrade flows, and genuine Razorpay Checkout.
  */
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Crown,
   Check,
+  X as XIcon,
   ShieldCheck,
   AlertCircle,
   Loader2,
   CreditCard,
   Calendar,
   Download,
-  Laptop
+  Sparkles,
+  Clock
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import membershipService from '../services/membershipService';
-import { formatTimeAgo } from '../utils/formatters';
 
 const loadRazorpayCheckoutScript = () =>
   new Promise((resolve) => {
@@ -46,15 +47,37 @@ const formatCurrency = (paise, currency = 'INR') => {
   }
 };
 
+const getCyclePricing = (plan, billingCycle) => {
+  const cfg = plan?.billingDurations?.[billingCycle];
+  if (cfg && cfg.priceInPaise !== undefined) {
+    return {
+      priceInPaise: Number(cfg.priceInPaise),
+      validityDays: Number(cfg.validityDays) || (billingCycle === 'yearly' ? 365 : billingCycle === 'quarterly' ? 90 : 30),
+      razorpayPlanId: cfg.razorpayPlanId || plan.razorpayPlanId || null
+    };
+  }
+  const mult = billingCycle === 'yearly' ? 12 : billingCycle === 'quarterly' ? 3 : 1;
+  return {
+    priceInPaise: (Number(plan?.priceInPaise) || 0) * mult,
+    validityDays: billingCycle === 'yearly' ? 365 : billingCycle === 'quarterly' ? 90 : plan?.billingCycleDays || 30,
+    razorpayPlanId: plan?.razorpayPlanId || null
+  };
+};
+
 export const PlansPage = () => {
   const { user, isAuthenticated } = useAuth();
+  const [billingCycle, setBillingCycle] = useState('monthly');
   const [plans, setPlans] = useState([]);
-  const [razorpayConfigured, setRazorpayConfigured] = useState(false);
+  const [configMeta, setConfigMeta] = useState({
+    razorpayConfigured: false,
+    razorpayTestMode: false,
+    smtpConfigured: false,
+    requirePlanConfirmationBeforePurchase: false
+  });
   const [myData, setMyData] = useState(null);
-  const [payments, setPayments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [processingTier, setProcessingTier] = useState('');
-  const [cancelling, setCancelling] = useState(false);
+  const [downgradingTier, setDowngradingTier] = useState('');
   const [statusBanner, setStatusBanner] = useState(null);
 
   const loadData = useCallback(async () => {
@@ -63,16 +86,18 @@ export const PlansPage = () => {
       const plansRes = await membershipService.getPlans();
       const plansPayload = plansRes.data?.data || plansRes.data;
       setPlans(plansPayload?.plans || []);
-      setRazorpayConfigured(Boolean(plansPayload?.razorpayConfigured));
+      setConfigMeta({
+        razorpayConfigured: Boolean(plansPayload?.razorpayConfigured),
+        razorpayTestMode: Boolean(plansPayload?.razorpayTestMode),
+        smtpConfigured: Boolean(plansPayload?.smtpConfigured),
+        requirePlanConfirmationBeforePurchase: Boolean(
+          plansPayload?.requirePlanConfirmationBeforePurchase
+        )
+      });
 
       if (isAuthenticated) {
-        const [meRes, payRes] = await Promise.all([
-          membershipService.getMyMembership(),
-          membershipService.getMyPayments({ limit: 15 })
-        ]);
+        const meRes = await membershipService.getMyMembership();
         setMyData(meRes.data?.data || meRes.data);
-        const payData = payRes.data?.data || payRes.data;
-        setPayments(payData?.items || []);
       }
     } catch (err) {
       setStatusBanner({
@@ -88,9 +113,9 @@ export const PlansPage = () => {
     loadData();
   }, [loadData]);
 
-  const handleSubscribe = async (plan) => {
+  const handleSubscribeOrRenew = async (plan) => {
     if (!isAuthenticated) {
-      setStatusBanner({ type: 'error', message: 'Please sign in to upgrade your membership.' });
+      setStatusBanner({ type: 'error', message: 'Please sign in to subscribe or upgrade your membership.' });
       return;
     }
 
@@ -98,21 +123,25 @@ export const PlansPage = () => {
     setStatusBanner(null);
 
     try {
-      const orderRes = await membershipService.createOrder(plan.tier);
+      const cyclePricing = getCyclePricing(plan, billingCycle);
+      const enableAutoRenew = Boolean(cyclePricing.razorpayPlanId);
+      const orderRes = await membershipService.createOrder({
+        tier: plan.tier,
+        billingCycle,
+        enableAutoRenew
+      });
       const order = orderRes.data?.data || orderRes.data;
 
       const loaded = await loadRazorpayCheckoutScript();
       if (!loaded || !window.Razorpay) {
-        throw new Error('Could not load Razorpay checkout script from checkout.razorpay.com.');
+        throw new Error('Could not load Razorpay Checkout SDK from checkout.razorpay.com.');
       }
 
-      const rzp = new window.Razorpay({
+      const checkoutOptions = {
         key: order.keyId,
-        amount: order.amount,
         currency: order.currency,
         name: 'VidTube Membership',
-        description: `${plan.name} Download Plan (${plan.billingCycleDays} days)`,
-        order_id: order.orderId,
+        description: `${plan.name} Plan (${billingCycle}, ${cyclePricing.validityDays} days)`,
         prefill: {
           name: user?.name || '',
           email: user?.email || ''
@@ -120,14 +149,18 @@ export const PlansPage = () => {
         theme: { color: '#2563eb' },
         handler: async (response) => {
           try {
-            await membershipService.verifyPayment({
+            const verifyRes = await membershipService.verifyPayment({
               razorpay_order_id: response.razorpay_order_id,
+              razorpay_subscription_id: response.razorpay_subscription_id,
               razorpay_payment_id: response.razorpay_payment_id,
               razorpay_signature: response.razorpay_signature
             });
+            const vData = verifyRes.data?.data || verifyRes.data;
             setStatusBanner({
               type: 'success',
-              message: `Payment verified! Your ${plan.name} membership is now active.`
+              message: `Payment verified! Your ${plan.name} (${billingCycle}) plan is active${
+                vData?.invoice?.invoiceNumber ? ` — Invoice: ${vData.invoice.invoiceNumber}` : ''
+              }.`
             });
             await loadData();
           } catch (verifyErr) {
@@ -135,28 +168,50 @@ export const PlansPage = () => {
               type: 'error',
               message:
                 verifyErr?.response?.data?.message ||
-                'Payment verification failed. Contact support with your payment ID.'
+                'Payment signature verification failed. Contact support with your payment ID.'
             });
           } finally {
             setProcessingTier('');
           }
         },
         modal: {
-          ondismiss: () => {
+          ondismiss: async () => {
+            await membershipService
+              .recordOrderFailure({
+                razorpay_order_id: order.orderId,
+                status: 'cancelled',
+                reason: 'User closed Razorpay checkout window'
+              })
+              .catch(() => {});
             setProcessingTier('');
             setStatusBanner({
               type: 'info',
-              message: 'Payment checkout was closed before completion. Your plan was not changed.'
+              message: 'Checkout was closed before completion. Your existing membership was preserved.'
             });
           }
         }
-      });
+      };
 
-      rzp.on('payment.failed', (resp) => {
+      if (order.mode === 'subscription' && order.subscriptionId) {
+        checkoutOptions.subscription_id = order.subscriptionId;
+      } else {
+        checkoutOptions.amount = order.amount;
+        checkoutOptions.order_id = order.orderId;
+      }
+
+      const rzp = new window.Razorpay(checkoutOptions);
+      rzp.on('payment.failed', async (resp) => {
+        await membershipService
+          .recordOrderFailure({
+            razorpay_order_id: order.orderId,
+            status: 'failed',
+            reason: resp?.error?.description || 'Razorpay payment failed'
+          })
+          .catch(() => {});
         setProcessingTier('');
         setStatusBanner({
           type: 'error',
-          message: `Razorpay payment failed: ${resp?.error?.description || 'Transaction declined'}`
+          message: `Razorpay payment failed: ${resp?.error?.description || 'Transaction declined'}. You can retry safely.`
         });
       });
 
@@ -165,72 +220,111 @@ export const PlansPage = () => {
       setProcessingTier('');
       setStatusBanner({
         type: 'error',
-        message:
-          err?.response?.data?.message ||
-          err.message ||
-          'Unable to start Razorpay checkout.'
+        message: err?.response?.data?.message || err.message || 'Unable to initiate Razorpay checkout.'
       });
     }
   };
 
-  const handleCancelSubscription = async () => {
-    setCancelling(true);
+  const handleScheduleDowngrade = async (targetTier) => {
+    setDowngradingTier(targetTier);
     setStatusBanner(null);
     try {
-      const res = await membershipService.cancelMembership({
+      const res = await membershipService.downgradeMembership({
+        targetTier,
         immediate: false,
-        reason: 'User requested cancellation from Plans page'
+        reason: `Scheduled downgrade to ${targetTier} from Subscriptions page`
       });
       setStatusBanner({
         type: 'success',
         message:
           res.data?.message ||
-          'Your paid plan will remain active until the end of your billing cycle.'
+          `Scheduled downgrade to ${targetTier} at the end of your current billing period.`
       });
       await loadData();
     } catch (err) {
       setStatusBanner({
         type: 'error',
-        message: err?.response?.data?.message || 'Unable to schedule cancellation.'
+        message: err?.response?.data?.message || 'Unable to schedule downgrade.'
       });
     } finally {
-      setCancelling(false);
+      setDowngradingTier('');
     }
   };
 
   const currentTier = myData?.effectiveTier || 'free';
   const membership = myData?.membership;
-  const quota = myData?.quota;
   const hasPlaceholders = plans.some((p) => p.isDefaultPlaceholder);
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 text-xs font-semibold mb-2">
             <Crown className="w-3.5 h-3.5" />
-            <span>VidTube Membership & Offline Downloads</span>
+            <span>VidTube Membership Plans • Razorpay {configMeta.razorpayTestMode ? 'Test Mode' : 'Billing'}</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
-            Choose Your Download Plan
+            Compare Membership Plans
           </h1>
           <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">
-            Free users get 1 eligible video download per day. Upgrade with Razorpay for higher daily/monthly quotas, HD/Full HD quality, and more devices.
+            Compare Free, Bronze, Silver, and Gold streaming quality, watch-time allowances, premium content, courses, ad-free benefits, and offline download quotas.
           </p>
         </div>
-        {isAuthenticated && (
+
+        <div className="flex flex-wrap items-center gap-2">
+          {isAuthenticated && (
+            <Link
+              to="/subscription"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition"
+            >
+              <CreditCard className="w-4 h-4" />
+              <span>My Subscription Dashboard</span>
+            </Link>
+          )}
           <Link
-            to="/downloads"
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-xs font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] transition self-start"
+            to="/courses"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-xs font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]"
           >
-            <Download className="w-4 h-4" />
-            <span>My Downloads & Devices</span>
+            <Sparkles className="w-4 h-4 text-amber-500" />
+            <span>Premium Courses</span>
           </Link>
-        )}
+          {isAuthenticated && (
+            <Link
+              to="/downloads"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-xs font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]"
+            >
+              <Download className="w-4 h-4" />
+              <span>Downloads</span>
+            </Link>
+          )}
+        </div>
       </div>
 
-      {/* Status Notice */}
+      {/* Billing Cycle Selector */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-neutral-100 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800">
+        <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
+          <Calendar className="w-4 h-4 text-blue-600" />
+          <span>Select Billing Duration:</span>
+        </div>
+        <div className="inline-flex rounded-full bg-white dark:bg-[#1f1f1f] p-1 border border-neutral-200 dark:border-neutral-700">
+          {['monthly', 'quarterly', 'yearly'].map((cycle) => (
+            <button
+              key={cycle}
+              type="button"
+              onClick={() => setBillingCycle(cycle)}
+              className={`px-4 py-1.5 rounded-full text-xs font-semibold capitalize transition ${
+                billingCycle === cycle
+                  ? 'bg-blue-600 text-white shadow'
+                  : 'text-neutral-600 dark:text-neutral-300 hover:text-[#0f0f0f] dark:hover:text-white'
+              }`}
+            >
+              {cycle}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {statusBanner && (
         <div
           className={`p-4 rounded-2xl border text-sm flex items-start gap-3 ${
@@ -246,251 +340,309 @@ export const PlansPage = () => {
         </div>
       )}
 
-      {/* Razorpay Server Config Notice */}
-      {!razorpayConfigured && !loading && (
+      {!configMeta.razorpayConfigured && !loading && (
         <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs sm:text-sm text-amber-800 dark:text-amber-300 flex items-start gap-3">
           <CreditCard className="w-5 h-5 flex-shrink-0 mt-0.5" />
           <div>
-            <strong>Razorpay Live/Test Keys Not Configured Yet:</strong> Configure{' '}
-            <code className="px-1 py-0.5 rounded bg-black/10 dark:bg-white/10">RAZORPAY_KEY_ID</code>,{' '}
-            <code className="px-1 py-0.5 rounded bg-black/10 dark:bg-white/10">RAZORPAY_KEY_SECRET</code>, and{' '}
-            <code className="px-1 py-0.5 rounded bg-black/10 dark:bg-white/10">RAZORPAY_WEBHOOK_SECRET</code> in{' '}
-            <code>server/.env</code> to enable paid Razorpay checkout transactions. Free plan (1 download/day) remains active.
+            <strong>Razorpay Test Mode Credentials Pending:</strong> Configure{' '}
+            <code>RAZORPAY_KEY_ID</code>, <code>RAZORPAY_KEY_SECRET</code>, and{' '}
+            <code>RAZORPAY_WEBHOOK_SECRET</code> in <code>server/.env</code> before processing real Test Mode transactions.
           </div>
         </div>
       )}
 
-      {/* Configurable Placeholder Notice */}
       {hasPlaceholders && !loading && (
         <div className="p-3.5 rounded-xl bg-neutral-100 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-600 dark:text-neutral-400">
-          Note: Paid tier limits & pricing for Bronze, Silver, and Gold currently reflect administrator-configurable default placeholders and can be confirmed or updated anytime in the Admin Control Center without modifying code.
+          Note: Paid tier pricing and limits for Bronze, Silver, and Gold are administrator-configurable defaults (<code>isDefaultPlaceholder</code>) awaiting final business confirmation in <strong>Admin -&gt; Subscriptions</strong>.
         </div>
       )}
 
-      {/* Active Membership & Quota Summary Card */}
-      {isAuthenticated && quota && (
-        <div className="p-5 rounded-2xl bg-white dark:bg-[#1f1f1f] border border-neutral-200 dark:border-neutral-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wider text-neutral-500">
-                Current Active Plan:
-              </span>
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-600 text-white capitalize">
-                {currentTier}
-              </span>
-              {membership?.cancelAtPeriodEnd && (
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400">
-                  Cancels at period end
-                </span>
-              )}
-            </div>
-            <p className="text-sm text-neutral-600 dark:text-neutral-400">
-              Daily Quota: <strong>{quota.dailyUsed}/{quota.dailyLimit}</strong> • Monthly Quota:{' '}
-              <strong>{quota.monthlyUsed}/{quota.monthlyLimit}</strong> • Resets in{' '}
-              <code>{quota.timezone}</code>
-            </p>
-            {membership?.endDate && currentTier !== 'free' && (
-              <p className="text-xs text-neutral-500 flex items-center gap-1.5">
-                <Calendar className="w-3.5 h-3.5" />
-                <span>Valid until: {new Date(membership.endDate).toLocaleString()}</span>
-              </p>
-            )}
-          </div>
-
-          {currentTier !== 'free' && !membership?.cancelAtPeriodEnd && (
-            <button
-              type="button"
-              disabled={cancelling}
-              onClick={handleCancelSubscription}
-              className="px-4 py-2 rounded-full border border-red-300 dark:border-red-800 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition self-start md:self-center"
-            >
-              {cancelling ? 'Processing...' : 'Cancel Auto-Renewal'}
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Plans Grid */}
+      {/* 4 Plan Cards */}
       {loading ? (
         <div className="py-16 flex justify-center">
           <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
-          {plans.map((plan) => {
-            const isCurrent = isAuthenticated && currentTier === plan.tier;
-            const tierRankMap = { free: 0, bronze: 1, silver: 2, gold: 3 };
-            const isDowngrade = isAuthenticated && (tierRankMap[plan.tier] ?? 0) < (tierRankMap[currentTier] ?? 0);
-            const highlight = plan.tier === 'silver';
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
+            {plans.map((plan) => {
+              const isCurrent = isAuthenticated && currentTier === plan.tier;
+              const tierRankMap = { free: 0, bronze: 1, silver: 2, gold: 3 };
+              const isDowngrade =
+                isAuthenticated && (tierRankMap[plan.tier] ?? 0) < (tierRankMap[currentTier] ?? 0);
+              const cycleInfo = getCyclePricing(plan, billingCycle);
 
-            return (
-              <div
-                key={plan.tier}
-                className={`rounded-2xl p-5 flex flex-col justify-between border transition ${
-                  isCurrent
-                    ? 'bg-blue-50/50 dark:bg-blue-950/20 border-blue-500 shadow-lg shadow-blue-500/10'
-                    : highlight
-                      ? 'bg-white dark:bg-[#1f1f1f] border-blue-400/50 dark:border-blue-500/40 shadow-md'
-                      : 'bg-white dark:bg-[#1f1f1f] border-neutral-200 dark:border-neutral-800'
-                }`}
-              >
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-lg font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
-                      {plan.name}
-                    </h2>
-                    {isCurrent && (
-                      <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-blue-600 text-white">
-                        ACTIVE
-                      </span>
-                    )}
-                    {!isCurrent && plan.isDefaultPlaceholder && (
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-neutral-100 dark:bg-neutral-800 text-neutral-500">
-                        Configurable
-                      </span>
-                    )}
+              return (
+                <div
+                  key={plan.tier}
+                  className={`rounded-2xl p-5 flex flex-col justify-between border transition relative ${
+                    isCurrent
+                      ? 'bg-blue-50/40 dark:bg-blue-950/20 border-blue-500 shadow-lg shadow-blue-500/10'
+                      : plan.isRecommended
+                        ? 'bg-white dark:bg-[#1f1f1f] border-amber-500/60 shadow-md'
+                        : 'bg-white dark:bg-[#1f1f1f] border-neutral-200 dark:border-neutral-800'
+                  }`}
+                >
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-lg font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
+                        {plan.name}
+                      </h2>
+                      <div className="flex items-center gap-1.5">
+                        {plan.isRecommended && (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-500 text-white">
+                            RECOMMENDED
+                          </span>
+                        )}
+                        {isCurrent && (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-600 text-white">
+                            CURRENT
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex items-baseline gap-1">
+                        <span className="text-3xl font-extrabold text-[#0f0f0f] dark:text-[#f1f1f1]">
+                          {formatCurrency(cycleInfo.priceInPaise, plan.currency)}
+                        </span>
+                        <span className="text-xs text-neutral-500">/{cycleInfo.validityDays}d</span>
+                      </div>
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1 min-h-[34px]">
+                        {plan.description}
+                      </p>
+                    </div>
+
+                    <div className="pt-3 border-t border-neutral-200 dark:border-neutral-800 space-y-2 text-xs">
+                      <div className="flex justify-between font-semibold">
+                        <span className="text-neutral-500">Streaming Quality</span>
+                        <span className="uppercase">{plan.maxStreamingQuality || '480p'}</span>
+                      </div>
+                      <div className="flex justify-between font-semibold">
+                        <span className="text-neutral-500">Daily Watch Limit</span>
+                        <span>
+                          {plan.dailyWatchLimitMinutes > 0
+                            ? `${plan.dailyWatchLimitMinutes} mins/day`
+                            : 'Unlimited'}
+                        </span>
+                      </div>
+                      <div className="flex justify-between font-semibold">
+                        <span className="text-neutral-500">Download Allowance</span>
+                        <span>
+                          {plan.dailyDownloadLimit}/day • {plan.monthlyDownloadLimit}/mo
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-neutral-500">Premium Content</span>
+                        <span>{plan.premiumContentAccess ? 'Included' : 'Public Only'}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-neutral-500">Ad-Free</span>
+                        <span>{plan.adFree ? 'Yes' : 'Standard'}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-neutral-500">Renewal Policy</span>
+                        <span className="capitalize">{(plan.renewalPolicy || 'manual').replace(/_/g, ' ')}</span>
+                      </div>
+                    </div>
+
+                    <ul className="space-y-1.5 pt-2">
+                      {(plan.features || []).map((feat, idx) => (
+                        <li
+                          key={idx}
+                          className="flex items-start gap-2 text-xs text-neutral-600 dark:text-neutral-300"
+                        >
+                          <Check className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0 mt-0.5" />
+                          <span>{feat}</span>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
 
-                  <div>
-                    <div className="flex items-baseline gap-1">
-                      <span className="text-3xl font-extrabold text-[#0f0f0f] dark:text-[#f1f1f1]">
-                        {formatCurrency(plan.priceInPaise, plan.currency)}
-                      </span>
-                      <span className="text-xs text-neutral-500">
-                        /{plan.billingCycleDays}d
-                      </span>
-                    </div>
-                    <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1 min-h-[32px]">
-                      {plan.description}
-                    </p>
-                  </div>
-
-                  <div className="pt-3 border-t border-neutral-200 dark:border-neutral-800 space-y-2 text-xs">
-                    <div className="flex justify-between font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
-                      <span>Daily Downloads</span>
-                      <span>{plan.dailyDownloadLimit}/day</span>
-                    </div>
-                    <div className="flex justify-between font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
-                      <span>Monthly Downloads</span>
-                      <span>{plan.monthlyDownloadLimit}/mo</span>
-                    </div>
-                    <div className="flex justify-between text-neutral-600 dark:text-neutral-400">
-                      <span>Max Quality</span>
-                      <span className="uppercase font-medium">
-                        {plan.allowedQualities?.[plan.allowedQualities.length - 1] || '480p'}
-                      </span>
-                    </div>
-                    <div className="flex justify-between text-neutral-600 dark:text-neutral-400">
-                      <span className="flex items-center gap-1">
-                        <Laptop className="w-3.5 h-3.5" /> Devices
-                      </span>
-                      <span>{plan.maxDevices}</span>
-                    </div>
-                  </div>
-
-                  <ul className="space-y-1.5 pt-2">
-                    {(plan.features || []).map((feat, idx) => (
-                      <li
-                        key={idx}
-                        className="flex items-start gap-2 text-xs text-neutral-600 dark:text-neutral-300"
-                      >
-                        <Check className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0 mt-0.5" />
-                        <span>{feat}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <div className="mt-6 pt-4 border-t border-neutral-200 dark:border-neutral-800">
-                  {plan.tier === 'free' ? (
-                    <button
-                      type="button"
-                      disabled
-                      className="w-full py-2.5 rounded-full text-xs font-semibold bg-neutral-100 dark:bg-neutral-800 text-neutral-500 cursor-default"
-                    >
-                      {isCurrent ? 'Current Plan (1/day)' : 'Default Base Tier'}
-                    </button>
-                  ) : isDowngrade ? (
-                    <button
-                      type="button"
-                      disabled
-                      className="w-full py-2.5 rounded-full text-xs font-semibold bg-neutral-100 dark:bg-neutral-800 text-neutral-500 cursor-not-allowed"
-                    >
-                      Included in Higher Tier
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={processingTier === plan.tier}
-                      onClick={() => handleSubscribe(plan)}
-                      className="w-full py-2.5 rounded-full text-xs font-semibold bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white transition flex items-center justify-center gap-2"
-                    >
-                      {processingTier === plan.tier ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
+                  <div className="mt-6 pt-4 border-t border-neutral-200 dark:border-neutral-800">
+                    {plan.tier === 'free' ? (
+                      isDowngrade ? (
+                        <button
+                          type="button"
+                          disabled={downgradingTier === 'free' || membership?.cancelAtPeriodEnd}
+                          onClick={() => handleScheduleDowngrade('free')}
+                          className="w-full py-2.5 rounded-full text-xs font-semibold border border-neutral-300 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition"
+                        >
+                          {membership?.cancelAtPeriodEnd
+                            ? 'Downgrade to Free Scheduled'
+                            : downgradingTier === 'free'
+                              ? 'Scheduling...'
+                              : 'Downgrade to Free at Expiry'}
+                        </button>
                       ) : (
-                        <ShieldCheck className="w-4 h-4" />
-                      )}
-                      <span>
-                        {isCurrent ? `Renew ${plan.name}` : `Subscribe ${plan.name}`}
-                      </span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Payment History Table */}
-      {isAuthenticated && payments.length > 0 && (
-        <div className="rounded-2xl bg-white dark:bg-[#1f1f1f] border border-neutral-200 dark:border-neutral-800 overflow-hidden">
-          <div className="px-5 py-4 border-b border-neutral-200 dark:border-neutral-800">
-            <h2 className="text-base font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
-              Recent Billing & Razorpay Transactions
-            </h2>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-neutral-50 dark:bg-neutral-900 text-neutral-500 uppercase">
-                <tr>
-                  <th className="px-4 py-3">Plan</th>
-                  <th className="px-4 py-3">Order ID</th>
-                  <th className="px-4 py-3">Amount</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Date</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
-                {payments.map((tx) => (
-                  <tr key={tx._id}>
-                    <td className="px-4 py-3 font-semibold capitalize text-[#0f0f0f] dark:text-[#f1f1f1]">
-                      {tx.planTier} ({tx.actionType})
-                    </td>
-                    <td className="px-4 py-3 font-mono text-neutral-500">{tx.razorpayOrderId}</td>
-                    <td className="px-4 py-3 font-semibold">
-                      {formatCurrency(tx.amountInPaise, tx.currency)}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`px-2 py-0.5 rounded-full font-semibold capitalize ${
-                          tx.status === 'captured'
-                            ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                            : tx.status === 'failed'
-                              ? 'bg-red-500/10 text-red-600 dark:text-red-400'
-                              : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
-                        }`}
+                        <button
+                          type="button"
+                          disabled
+                          className="w-full py-2.5 rounded-full text-xs font-semibold bg-neutral-100 dark:bg-neutral-800 text-neutral-500"
+                        >
+                          {isCurrent ? 'Your Active Base Plan' : 'Included Free Tier'}
+                        </button>
+                      )
+                    ) : isDowngrade ? (
+                      <button
+                        type="button"
+                        disabled={downgradingTier === plan.tier}
+                        onClick={() => handleScheduleDowngrade(plan.tier)}
+                        className="w-full py-2.5 rounded-full text-xs font-semibold border border-amber-400/50 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 transition"
                       >
-                        {tx.status}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-neutral-500">{formatTimeAgo(tx.createdAt)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                        {membership?.scheduledDowngradeTier === plan.tier
+                          ? `Scheduled for Period End`
+                          : downgradingTier === plan.tier
+                            ? 'Scheduling...'
+                            : `Downgrade to ${plan.name} at Expiry`}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={processingTier === plan.tier}
+                        onClick={() => handleSubscribeOrRenew(plan)}
+                        className="w-full py-2.5 rounded-full text-xs font-semibold bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white transition flex items-center justify-center gap-2"
+                      >
+                        {processingTier === plan.tier ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <ShieldCheck className="w-4 h-4" />
+                        )}
+                        <span>
+                          {isCurrent
+                            ? `Renew ${plan.name} (${billingCycle})`
+                            : currentTier === 'free'
+                              ? `Select ${plan.name} (${billingCycle})`
+                              : `Upgrade to ${plan.name}`}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
-        </div>
+
+          {/* Complete Feature Comparison Table */}
+          <div className="rounded-2xl bg-white dark:bg-[#1f1f1f] border border-neutral-200 dark:border-neutral-800 overflow-hidden">
+            <div className="px-5 py-4 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
+              <h2 className="text-base font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">
+                Detailed Plan Feature Comparison ({billingCycle.toUpperCase()})
+              </h2>
+              <span className="text-xs text-neutral-500 flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5" /> Server-enforced entitlements
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-neutral-50 dark:bg-neutral-900 text-neutral-500 uppercase">
+                  <tr>
+                    <th className="px-4 py-3">Capability / Benefit</th>
+                    {plans.map((p) => (
+                      <th key={p.tier} className="px-4 py-3 text-center">
+                        {p.name}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                  <tr>
+                    <td className="px-4 py-3 font-semibold">Price ({billingCycle})</td>
+                    {plans.map((p) => {
+                      const c = getCyclePricing(p, billingCycle);
+                      return (
+                        <td key={p.tier} className="px-4 py-3 text-center font-bold">
+                          {formatCurrency(c.priceInPaise, p.currency)} / {c.validityDays}d
+                        </td>
+                      );
+                    })}
+                  </tr>
+                  <tr>
+                    <td className="px-4 py-3 font-semibold">Max Streaming Quality</td>
+                    {plans.map((p) => (
+                      <td key={p.tier} className="px-4 py-3 text-center uppercase">
+                        {p.maxStreamingQuality || '480p'}
+                      </td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td className="px-4 py-3 font-semibold">Daily Watch-Time Allowance</td>
+                    {plans.map((p) => (
+                      <td key={p.tier} className="px-4 py-3 text-center">
+                        {p.dailyWatchLimitMinutes > 0 ? `${p.dailyWatchLimitMinutes} mins/day` : 'Unlimited'}
+                      </td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td className="px-4 py-3 font-semibold">Daily / Monthly Downloads</td>
+                    {plans.map((p) => (
+                      <td key={p.tier} className="px-4 py-3 text-center">
+                        {p.dailyDownloadLimit}/day • {p.monthlyDownloadLimit}/mo
+                      </td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td className="px-4 py-3 font-semibold">Registered Devices</td>
+                    {plans.map((p) => (
+                      <td key={p.tier} className="px-4 py-3 text-center">
+                        {p.maxDevices}
+                      </td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td className="px-4 py-3 font-semibold">Premium Content Access</td>
+                    {plans.map((p) => (
+                      <td key={p.tier} className="px-4 py-3 text-center">
+                        {p.premiumContentAccess ? (
+                          <Check className="w-4 h-4 text-emerald-500 mx-auto" />
+                        ) : (
+                          <XIcon className="w-4 h-4 text-neutral-400 mx-auto" />
+                        )}
+                      </td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td className="px-4 py-3 font-semibold">Exclusive Courses</td>
+                    {plans.map((p) => (
+                      <td key={p.tier} className="px-4 py-3 text-center">
+                        {p.courseAccess ? (
+                          <Check className="w-4 h-4 text-emerald-500 mx-auto" />
+                        ) : (
+                          <XIcon className="w-4 h-4 text-neutral-400 mx-auto" />
+                        )}
+                      </td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td className="px-4 py-3 font-semibold">Priority Early Content</td>
+                    {plans.map((p) => (
+                      <td key={p.tier} className="px-4 py-3 text-center">
+                        {p.priorityAccess ? (
+                          <Check className="w-4 h-4 text-emerald-500 mx-auto" />
+                        ) : (
+                          <XIcon className="w-4 h-4 text-neutral-400 mx-auto" />
+                        )}
+                      </td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td className="px-4 py-3 font-semibold">Ad-Free Entitlement</td>
+                    {plans.map((p) => (
+                      <td key={p.tier} className="px-4 py-3 text-center">
+                        {p.adFree ? (
+                          <Check className="w-4 h-4 text-emerald-500 mx-auto" />
+                        ) : (
+                          <XIcon className="w-4 h-4 text-neutral-400 mx-auto" />
+                        )}
+                      </td>
+                    ))}
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
       )}
     </div>
   );

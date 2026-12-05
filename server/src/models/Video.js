@@ -175,6 +175,25 @@ const videoSchema = new mongoose.Schema(
       type: Boolean,
       default: true
     },
+    requiredTier: {
+      type: String,
+      enum: ['free', 'bronze', 'silver', 'gold'],
+      default: 'free',
+      index: true
+    },
+    isPremium: {
+      type: Boolean,
+      default: false
+    },
+    isPriorityContent: {
+      type: Boolean,
+      default: false
+    },
+    course: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Course',
+      default: null
+    },
     publishedAt: {
       type: Date,
       default: Date.now
