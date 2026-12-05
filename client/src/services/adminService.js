@@ -135,6 +135,31 @@ export const adminService = {
   // Public active announcement banner
   getActiveAnnouncement: async () => {
     return api.get('/announcements/active');
+  },
+
+  // 11. Subscription Plans, Billing & Download Management (Admin Only)
+  getDownloadsOverview: async () => {
+    return api.get('/admin/downloads/overview');
+  },
+
+  getDownloadLogs: async (params = {}) => {
+    return api.get('/admin/downloads/logs', { params });
+  },
+
+  revokeDownloadSession: async (sessionId, reason = '') => {
+    return api.patch(`/admin/downloads/sessions/${sessionId}/revoke`, { reason });
+  },
+
+  getPaymentTransactions: async (params = {}) => {
+    return api.get('/admin/payments', { params });
+  },
+
+  updateMembershipPlan: async (tier, data) => {
+    return api.patch(`/admin/plans/${tier}`, data);
+  },
+
+  overrideUserMembership: async (userId, data) => {
+    return api.patch(`/admin/users/${userId}/membership`, data);
   }
 };
 

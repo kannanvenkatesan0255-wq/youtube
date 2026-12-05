@@ -22,7 +22,9 @@ import {
   Flag,
   HelpCircle,
   MessageSquareWarning,
-  ChevronRight
+  ChevronRight,
+  Download,
+  Crown
 } from 'lucide-react';
 import { useSidebar } from '../../hooks/useSidebar';
 import SidebarItem from '../navigation/SidebarItem';
@@ -62,6 +64,8 @@ export const Sidebar = () => {
           <SidebarItem icon={<ListVideo className="w-5 h-5" />} label="Playlists" to="/playlists" />
           <SidebarItem icon={<SquarePlay className="w-5 h-5" />} label="Your videos" to="/studio/videos" />
           <SidebarItem icon={<Clock className="w-5 h-5" />} label="Watch Later" to="/playlist/watch-later" />
+          <SidebarItem icon={<Download className="w-5 h-5" />} label="Downloads" to="/downloads" />
+          <SidebarItem icon={<Crown className="w-5 h-5 text-amber-500" />} label="Premium Plans" to="/plans" />
           <SidebarItem icon={<ThumbsUp className="w-5 h-5" />} label="Liked videos" to="/playlist?list=LL" />
         </div>
       </div>

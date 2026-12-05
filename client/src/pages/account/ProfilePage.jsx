@@ -13,8 +13,11 @@ import {
   LogOut,
   Languages,
   MapPin,
-  Bell
+  Bell,
+  Download,
+  Crown
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import Avatar from '../../components/common/Avatar';
 import Button from '../../components/common/Button';
@@ -593,6 +596,33 @@ export const ProfilePage = () => {
               </Button>
             </div>
           </form>
+        </div>
+
+        {/* Downloads & Subscription Quick Access */}
+        <div className="mt-6 bg-white dark:bg-neutral-900 rounded-2xl border border-neutral-200 dark:border-neutral-800 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
+          <div>
+            <h2 className="text-lg font-bold text-[#0f0f0f] dark:text-[#f1f1f1] flex items-center gap-2">
+              <Download className="w-5 h-5 text-blue-600" />
+              <span>Downloads & Subscription Membership</span>
+            </h2>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
+              Manage your downloaded videos, daily/monthly quotas, authorized devices, and Free / Bronze / Silver / Gold plan.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              to="/downloads"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-xs font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]"
+            >
+              <Download className="w-3.5 h-3.5" /> My Downloads
+            </Link>
+            <Link
+              to="/plans"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white"
+            >
+              <Crown className="w-3.5 h-3.5" /> Subscription Plans
+            </Link>
+          </div>
         </div>
       </div>
     </div>

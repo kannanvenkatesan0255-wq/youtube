@@ -171,6 +171,10 @@ const videoSchema = new mongoose.Schema(
       default: true,
       index: true
     },
+    allowDownload: {
+      type: Boolean,
+      default: true
+    },
     publishedAt: {
       type: Date,
       default: Date.now

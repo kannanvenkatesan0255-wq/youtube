@@ -173,6 +173,20 @@ const passwordResetLimiter = rateLimit({
   }
 });
 
+const downloadAuthLimiter = createMongoRateLimiter({
+  actionName: 'download_authorize',
+  windowMs: 60 * 1000, // 1 minute
+  max: parseInt(process.env.RATE_LIMIT_DOWNLOAD_AUTH_MAX, 10) || 15,
+  message: 'Too many download requests in a short period.'
+});
+
+const paymentOrderLimiter = createMongoRateLimiter({
+  actionName: 'payment_order',
+  windowMs: 60 * 1000, // 1 minute
+  max: parseInt(process.env.RATE_LIMIT_PAYMENT_ORDER_MAX, 10) || 10,
+  message: 'Too many payment requests in a short period.'
+});
+
 module.exports = {
   authLimiter,
   loginLimiter,
@@ -184,5 +198,7 @@ module.exports = {
   commentEditLimiter,
   commentReportLimiter,
   commentTranslateLimiter,
-  mentionSearchLimiter
+  mentionSearchLimiter,
+  downloadAuthLimiter,
+  paymentOrderLimiter
 };

@@ -144,10 +144,37 @@ const generateHlsUrl = (publicId, videoUrl) => {
   return '';
 };
 
+/**
+ * Generate a short-lived signed Cloudinary download URL when Cloudinary credentials exist
+ */
+const generateSignedDownloadUrl = (publicId, videoUrl, { attachmentName = 'video.mp4', ttlSeconds = 300, format = 'mp4' } = {}) => {
+  if (config.cloudinary.isConfigured && publicId) {
+    try {
+      const expiresAt = Math.floor(Date.now() / 1000) + Math.max(60, ttlSeconds);
+      return cloudinary.utils.private_download_url(publicId, format || 'mp4', {
+        resource_type: 'video',
+        expires_at: expiresAt,
+        attachment: true
+      });
+    } catch (err) {
+      logger.warn(`Cloudinary signed URL fallback for [${publicId}]: ${err.message}`);
+    }
+  }
+
+  if (videoUrl && videoUrl.includes('/video/upload/')) {
+    const cleanName = encodeURIComponent(attachmentName.replace(/[^a-zA-Z0-9._-]/g, '_'));
+    const parts = videoUrl.split('/video/upload/');
+    return `${parts[0]}/video/upload/fl_attachment:${cleanName}/${parts[1]}`;
+  }
+
+  return videoUrl || '';
+};
+
 module.exports = {
   generateUploadSignature,
   uploadStream,
   deleteCloudinaryAsset,
   generateHlsUrl,
+  generateSignedDownloadUrl,
   isCloudinaryConfigured: () => config.cloudinary.isConfigured
 };

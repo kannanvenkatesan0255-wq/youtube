@@ -130,7 +130,8 @@ const createVideo = async (req, res, next) => {
       processingStatus: isInitialComplete ? VIDEO_PROCESSING_STATUS.READY : VIDEO_PROCESSING_STATUS.UPLOADING,
       channel: channelId,
       owner: req.user._id,
-      isPublished: visibility !== 'private'
+      isPublished: visibility !== 'private',
+      allowDownload: req.body.allowDownload !== undefined ? Boolean(req.body.allowDownload) : true
     });
 
     await video.save();
@@ -420,6 +421,7 @@ const updateVideo = async (req, res, next) => {
     }
     if (language !== undefined) video.language = language;
     if (location !== undefined) video.location = location;
+    if (req.body.allowDownload !== undefined) video.allowDownload = Boolean(req.body.allowDownload);
 
     await video.save();
 
@@ -634,6 +636,7 @@ const getPlaybackInfo = async (req, res, next) => {
       tags: video.tags,
       visibility: video.visibility,
       processingStatus: video.processingStatus,
+      allowDownload: video.allowDownload !== false,
       channel: video.channel,
       owner: video.owner,
       isOwner: req.user ? (video.owner._id?.equals(req.user._id) || video.owner.equals(req.user._id)) : false,

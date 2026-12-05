@@ -16,7 +16,8 @@ import {
   ListVideo,
   ChevronLeft,
   ChevronRight,
-  Flag
+  Flag,
+  Download
 } from 'lucide-react';
 import VideoPlayer from '../components/player/VideoPlayer';
 import Avatar from '../components/common/Avatar';
@@ -26,6 +27,7 @@ import SubscribeButton from '../components/engagement/SubscribeButton';
 import CommentSection from '../components/comments/CommentSection';
 import SaveToPlaylistModal from '../components/playlists/SaveToPlaylistModal';
 import ReportModal from '../components/common/ReportModal';
+import DownloadModal from '../components/downloads/DownloadModal';
 import { videoService } from '../services/videoService';
 import playlistService from '../services/playlistService';
 import watchLaterService from '../services/watchLaterService';
@@ -66,6 +68,7 @@ export const WatchPage = () => {
   const [shareCopied, setShareCopied] = useState(false);
   const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
+  const [isDownloadModalOpen, setIsDownloadModalOpen] = useState(false);
 
   // View tracking and progress save refs
   const hasTrackedViewRef = useRef(false);
@@ -452,6 +455,25 @@ export const WatchPage = () => {
                   <span>Save</span>
                 </button>
 
+                {/* Download Button */}
+                {video.allowDownload !== false && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!user) {
+                        navigate('/login');
+                        return;
+                      }
+                      setIsDownloadModalOpen(true);
+                    }}
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 transition text-xs font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]"
+                    title="Download Video"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Download</span>
+                  </button>
+                )}
+
                 {/* Report Button */}
                 <button
                   type="button"
@@ -663,6 +685,15 @@ export const WatchPage = () => {
           contentType="video"
           contentId={video._id}
           contentTitle={video.title}
+        />
+      )}
+
+      {/* Subscription Video Download Modal */}
+      {isDownloadModalOpen && (
+        <DownloadModal
+          isOpen={isDownloadModalOpen}
+          onClose={() => setIsDownloadModalOpen(false)}
+          video={video}
         />
       )}
     </div>

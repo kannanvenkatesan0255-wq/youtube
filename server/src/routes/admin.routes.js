@@ -32,7 +32,13 @@ const {
   getAnnouncements,
   createAnnouncement,
   updateAnnouncement,
-  deleteAnnouncement
+  deleteAnnouncement,
+  getAdminDownloadsOverview,
+  getAdminDownloadLogs,
+  revokeDownloadSession,
+  getAdminPaymentTransactions,
+  updateAdminMembershipPlan,
+  overrideAdminUserMembership
 } = require('../controllers/admin.controller');
 
 const router = Router();
@@ -90,5 +96,13 @@ router.get('/announcements', getAnnouncements);
 router.post('/announcements', createAnnouncement);
 router.patch('/announcements/:id', updateAnnouncement);
 router.delete('/announcements/:id', deleteAnnouncement);
+
+// Subscription Plans, Billing & Download Management (Strictly ADMIN / SUPER_ADMIN)
+router.get('/downloads/overview', getAdminDownloadsOverview);
+router.get('/downloads/logs', getAdminDownloadLogs);
+router.patch('/downloads/sessions/:sessionId/revoke', revokeDownloadSession);
+router.get('/payments', getAdminPaymentTransactions);
+router.patch('/plans/:tier', updateAdminMembershipPlan);
+router.patch('/users/:userId/membership', overrideAdminUserMembership);
 
 module.exports = router;

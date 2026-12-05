@@ -77,7 +77,11 @@ const AUDIT_ACTIONS = Object.freeze({
   MODERATION_SETTINGS_UPDATE: 'moderation_settings_update',
   ANNOUNCEMENT_CREATE: 'announcement_create',
   ANNOUNCEMENT_UPDATE: 'announcement_update',
-  ANNOUNCEMENT_DELETE: 'announcement_delete'
+  ANNOUNCEMENT_DELETE: 'announcement_delete',
+  PLAN_CONFIG_UPDATE: 'plan_config_update',
+  DOWNLOAD_POLICY_UPDATE: 'download_policy_update',
+  DOWNLOAD_SESSION_REVOKE: 'download_session_revoke',
+  MEMBERSHIP_ADMIN_UPDATE: 'membership_admin_update'
 });
 
 const ANNOUNCEMENT_TYPES = Object.freeze({
@@ -197,6 +201,59 @@ const STREAMING_RESOLUTIONS = Object.freeze([
   '240p'
 ]);
 
+const MEMBERSHIP_TIERS = Object.freeze({
+  FREE: 'free',
+  BRONZE: 'bronze',
+  SILVER: 'silver',
+  GOLD: 'gold'
+});
+
+const MEMBERSHIP_STATUS = Object.freeze({
+  ACTIVE: 'active',
+  EXPIRED: 'expired',
+  CANCELLED: 'cancelled',
+  PENDING: 'pending',
+  PAST_DUE: 'past_due'
+});
+
+const DOWNLOAD_STATUS = Object.freeze({
+  PENDING: 'pending',
+  AUTHORIZED: 'authorized',
+  IN_PROGRESS: 'in_progress',
+  COMPLETED: 'completed',
+  INTERRUPTED: 'interrupted',
+  FAILED: 'failed',
+  EXPIRED: 'expired',
+  CANCELLED: 'cancelled'
+});
+
+const PAYMENT_STATUS = Object.freeze({
+  CREATED: 'created',
+  AUTHORIZED: 'authorized',
+  CAPTURED: 'captured',
+  FAILED: 'failed',
+  REFUNDED: 'refunded'
+});
+
+const DOWNLOAD_ELIGIBILITY_CODES = Object.freeze({
+  ELIGIBLE: 'ELIGIBLE',
+  AUTH_REQUIRED: 'AUTH_REQUIRED',
+  ACCOUNT_RESTRICTED: 'ACCOUNT_RESTRICTED',
+  VIDEO_NOT_FOUND: 'VIDEO_NOT_FOUND',
+  VIDEO_UNAVAILABLE: 'VIDEO_UNAVAILABLE',
+  VIDEO_PRIVATE: 'VIDEO_PRIVATE',
+  VIDEO_PROCESSING: 'VIDEO_PROCESSING',
+  VIDEO_RESTRICTED: 'VIDEO_RESTRICTED',
+  DOWNLOAD_DISABLED: 'DOWNLOAD_DISABLED',
+  SUBSCRIPTION_EXPIRED: 'SUBSCRIPTION_EXPIRED',
+  DAILY_QUOTA_EXCEEDED: 'DAILY_QUOTA_EXCEEDED',
+  MONTHLY_QUOTA_EXCEEDED: 'MONTHLY_QUOTA_EXCEEDED',
+  CONCURRENT_LIMIT_REACHED: 'CONCURRENT_LIMIT_REACHED',
+  DEVICE_LIMIT_REACHED: 'DEVICE_LIMIT_REACHED',
+  QUALITY_NOT_ALLOWED: 'QUALITY_NOT_ALLOWED',
+  ABUSE_BLOCKED: 'ABUSE_BLOCKED'
+});
+
 module.exports = {
   USER_ROLES,
   ACCOUNT_STATUS,
@@ -215,5 +272,10 @@ module.exports = {
   COMMENT_SORT_OPTIONS,
   COMMENT_CONFIG,
   VIEW_TRACKING,
-  STREAMING_RESOLUTIONS
+  STREAMING_RESOLUTIONS,
+  MEMBERSHIP_TIERS,
+  MEMBERSHIP_STATUS,
+  DOWNLOAD_STATUS,
+  PAYMENT_STATUS,
+  DOWNLOAD_ELIGIBILITY_CODES
 };

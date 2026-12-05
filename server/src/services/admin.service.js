@@ -16,6 +16,18 @@ const Announcement = require('../models/Announcement');
 const AnalyticsEvent = require('../models/AnalyticsEvent');
 const CommentEditHistory = require('../models/CommentEditHistory');
 const ModerationRecord = require('../models/ModerationRecord');
+const { MembershipPlan } = require('../models/MembershipPlan');
+const { UserMembership } = require('../models/UserMembership');
+const { PaymentTransaction } = require('../models/PaymentTransaction');
+const { DownloadSession } = require('../models/DownloadSession');
+const { DownloadHistory } = require('../models/DownloadHistory');
+const { RegisteredDevice } = require('../models/RegisteredDevice');
+const {
+  listMembershipPlans,
+  adminUpdateMembershipPlan,
+  adminAssignUserMembership
+} = require('./membership.service');
+const { rollbackQuota } = require('./quota.service');
 const { logAudit } = require('./audit.service');
 const { createNotification } = require('./notification.service');
 const { emitToContent } = require('./socket.service');
@@ -1251,7 +1263,14 @@ const updatePlatformSettings = async (adminUser, updateData, req = null) => {
     profanityWordList,
     blockedDomains,
     spamAutoBlockThreshold,
-    captchaSuspiciousThreshold
+    captchaSuspiciousThreshold,
+    platformTimezone,
+    duplicateDownloadWindowHours,
+    downloadSessionExpiryMinutes,
+    downloadUrlTtlSeconds,
+    concurrentDownloadEnforcement,
+    deviceLimitEnforcement,
+    downloadsGloballyEnabled
   } = updateData;
 
   const previousSettings = settings.toObject();
@@ -1274,6 +1293,13 @@ const updatePlatformSettings = async (adminUser, updateData, req = null) => {
   }
   if (spamAutoBlockThreshold !== undefined) settings.spamAutoBlockThreshold = Number(spamAutoBlockThreshold);
   if (captchaSuspiciousThreshold !== undefined) settings.captchaSuspiciousThreshold = Number(captchaSuspiciousThreshold);
+  if (platformTimezone !== undefined) settings.platformTimezone = String(platformTimezone).trim() || 'UTC';
+  if (duplicateDownloadWindowHours !== undefined) settings.duplicateDownloadWindowHours = Number(duplicateDownloadWindowHours);
+  if (downloadSessionExpiryMinutes !== undefined) settings.downloadSessionExpiryMinutes = Number(downloadSessionExpiryMinutes);
+  if (downloadUrlTtlSeconds !== undefined) settings.downloadUrlTtlSeconds = Number(downloadUrlTtlSeconds);
+  if (concurrentDownloadEnforcement !== undefined) settings.concurrentDownloadEnforcement = Boolean(concurrentDownloadEnforcement);
+  if (deviceLimitEnforcement !== undefined) settings.deviceLimitEnforcement = Boolean(deviceLimitEnforcement);
+  if (downloadsGloballyEnabled !== undefined) settings.downloadsGloballyEnabled = Boolean(downloadsGloballyEnabled);
 
   settings.updatedBy = adminUser._id;
   await settings.save();
@@ -1410,6 +1436,211 @@ const getActiveAnnouncement = async () => {
   return announcement;
 };
 
+/**
+ * Admin Download & Subscription Management
+ */
+const getAdminDownloadsOverview = async () => {
+  const [
+    plans,
+    totalDownloads,
+    completedDownloads,
+    failedDownloads,
+    activeSessionsCount,
+    membershipBreakdown,
+    revenueAgg,
+    suspiciousRecords,
+    topDownloadedVideos,
+    settings
+  ] = await Promise.all([
+    listMembershipPlans({ includeInactive: true }),
+    DownloadHistory.countDocuments(),
+    DownloadHistory.countDocuments({ status: 'completed' }),
+    DownloadHistory.countDocuments({ status: { $in: ['failed', 'interrupted', 'expired'] } }),
+    DownloadSession.countDocuments({
+      status: { $in: ['pending', 'authorized', 'in_progress'] },
+      expiresAt: { $gt: new Date() }
+    }),
+    UserMembership.aggregate([
+      { $group: { _id: '$tier', count: { $sum: 1 } } }
+    ]),
+    PaymentTransaction.aggregate([
+      { $match: { status: 'captured' } },
+      { $group: { _id: '$planTier', revenuePaise: { $sum: '$amountInPaise' }, count: { $sum: 1 } } }
+    ]),
+    ModerationRecord.find({ actionType: 'suspicious_download_activity' })
+      .sort({ createdAt: -1 })
+      .limit(15)
+      .populate('user', 'name username email')
+      .lean(),
+    DownloadHistory.aggregate([
+      { $match: { status: 'completed' } },
+      { $group: { _id: '$video', title: { $first: '$videoTitleSnapshot' }, count: { $sum: 1 }, bytes: { $sum: '$downloadedBytes' } } },
+      { $sort: { count: -1 } },
+      { $limit: 10 }
+    ]),
+    PlatformSetting.findOne({ key: 'platform_config' }).lean()
+  ]);
+
+  return {
+    plans,
+    policy: settings || {},
+    stats: {
+      totalDownloads,
+      completedDownloads,
+      failedDownloads,
+      activeSessionsCount
+    },
+    membershipBreakdown,
+    revenueBreakdown: revenueAgg,
+    suspiciousActivity: suspiciousRecords,
+    topDownloadedVideos
+  };
+};
+
+const getAdminDownloadLogs = async ({ page = 1, limit = 25, status = 'all', tier = 'all', search = '', userId = '' }) => {
+  const parsedPage = Math.max(1, parseInt(page, 10) || 1);
+  const parsedLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 25));
+  const skip = (parsedPage - 1) * parsedLimit;
+
+  const filter = {};
+  if (status && status !== 'all') filter.status = status;
+  if (tier && tier !== 'all') filter.membershipTier = tier;
+  if (userId && mongoose.isValidObjectId(userId)) filter.user = userId;
+  if (search && search.trim()) {
+    const regex = new RegExp(search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    filter.$or = [
+      { videoTitleSnapshot: regex },
+      { channelNameSnapshot: regex },
+      { ipAddress: regex },
+      { deviceName: regex }
+    ];
+  }
+
+  const [logs, total] = await Promise.all([
+    DownloadHistory.find(filter)
+      .populate('user', 'name username email accountStatus')
+      .populate('video', 'title visibility allowDownload moderationStatus')
+      .sort({ downloadedAt: -1 })
+      .skip(skip)
+      .limit(parsedLimit)
+      .lean(),
+    DownloadHistory.countDocuments(filter)
+  ]);
+
+  return {
+    logs,
+    pagination: {
+      total,
+      page: parsedPage,
+      limit: parsedLimit,
+      totalPages: Math.ceil(total / parsedLimit) || 1
+    }
+  };
+};
+
+const revokeDownloadSession = async (adminUser, sessionId, reason = 'Revoked by administrator', req = null) => {
+  const session = await DownloadSession.findById(sessionId);
+  if (!session) {
+    throw new ApiError(404, 'Download session not found.');
+  }
+
+  session.status = 'cancelled';
+  session.failureReason = reason;
+  await session.save();
+
+  await DownloadHistory.updateOne(
+    { session: session._id },
+    { $set: { status: 'cancelled', failureReason: reason } }
+  );
+
+  if (session.downloadedBytes === 0 && session.quotaCharged && !session.quotaRolledBack) {
+    await rollbackQuota({
+      sessionId: session._id,
+      userId: session.user,
+      dailyPeriodKey: session.dailyPeriodKey,
+      monthlyPeriodKey: session.monthlyPeriodKey
+    });
+  }
+
+  await logAudit({
+    adminId: adminUser._id,
+    action: AUDIT_ACTIONS.DOWNLOAD_SESSION_REVOKE,
+    targetType: 'DownloadSession',
+    targetId: session._id,
+    reason,
+    req
+  });
+
+  return session.toObject();
+};
+
+const getAdminPaymentTransactions = async ({ page = 1, limit = 25, status = 'all', tier = 'all' }) => {
+  const parsedPage = Math.max(1, parseInt(page, 10) || 1);
+  const parsedLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 25));
+  const skip = (parsedPage - 1) * parsedLimit;
+
+  const filter = {};
+  if (status && status !== 'all') filter.status = status;
+  if (tier && tier !== 'all') filter.planTier = tier;
+
+  const [transactions, total] = await Promise.all([
+    PaymentTransaction.find(filter)
+      .populate('user', 'name username email')
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(parsedLimit)
+      .lean(),
+    PaymentTransaction.countDocuments(filter)
+  ]);
+
+  return {
+    transactions,
+    pagination: {
+      total,
+      page: parsedPage,
+      limit: parsedLimit,
+      totalPages: Math.ceil(total / parsedLimit) || 1
+    }
+  };
+};
+
+const updateAdminMembershipPlan = async (adminUser, tier, updates, req = null) => {
+  const previous = await MembershipPlan.findOne({ tier: String(tier).toLowerCase() }).lean();
+  const updated = await adminUpdateMembershipPlan({
+    tier,
+    updates,
+    adminId: adminUser._id
+  });
+
+  await logAudit({
+    adminId: adminUser._id,
+    action: AUDIT_ACTIONS.PLAN_CONFIG_UPDATE,
+    targetType: 'MembershipPlan',
+    targetId: updated._id,
+    reason: `Updated membership plan configuration for tier '${updated.tier}'`,
+    metadata: { previous, updated },
+    req
+  });
+
+  return updated;
+};
+
+const overrideAdminUserMembership = async (adminUser, userId, { tier, durationDays, status, reason = '' }, req = null) => {
+  const updated = await adminAssignUserMembership({ userId, tier, durationDays, status });
+
+  await logAudit({
+    adminId: adminUser._id,
+    action: AUDIT_ACTIONS.MEMBERSHIP_ADMIN_UPDATE,
+    targetType: 'UserMembership',
+    targetId: updated._id,
+    reason: reason || `Admin assigned '${updated.tier}' membership`,
+    metadata: { userId, tier: updated.tier, durationDays, status: updated.status },
+    req
+  });
+
+  return updated;
+};
+
 module.exports = {
   getDashboardStats,
   getUsers,
@@ -1440,5 +1671,11 @@ module.exports = {
   createAnnouncement,
   updateAnnouncement,
   deleteAnnouncement,
-  getActiveAnnouncement
+  getActiveAnnouncement,
+  getAdminDownloadsOverview,
+  getAdminDownloadLogs,
+  revokeDownloadSession,
+  getAdminPaymentTransactions,
+  updateAdminMembershipPlan,
+  overrideAdminUserMembership
 };

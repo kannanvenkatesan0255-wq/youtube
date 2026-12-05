@@ -21,6 +21,9 @@ const recommendationRoutes = require('./recommendation.routes');
 const studioRoutes = require('./studio.routes');
 const adminRoutes = require('./admin.routes');
 const reportRoutes = require('./report.routes');
+const membershipRoutes = require('./membership.routes');
+const downloadRoutes = require('./download.routes');
+const webhookRoutes = require('./webhook.routes');
 const { getActiveAnnouncement } = require('../controllers/admin.controller');
 
 const router = Router();
@@ -61,6 +64,12 @@ router.use('/analytics', studioRoutes);
 router.use('/reports', reportRoutes);
 router.get('/announcements/active', getActiveAnnouncement);
 router.use('/admin', adminRoutes);
+
+// Mount Subscription-Based Video Download & Razorpay Billing Engine
+router.use('/memberships', membershipRoutes);
+router.use('/billing', membershipRoutes);
+router.use('/downloads', downloadRoutes);
+router.use('/webhooks', webhookRoutes);
 
 /**
  * Architectural Module Placeholders for Subsequent Phases

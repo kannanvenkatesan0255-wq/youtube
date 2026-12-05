@@ -293,6 +293,75 @@ const getActiveAnnouncement = async (req, res, next) => {
   }
 };
 
+const getAdminDownloadsOverview = async (req, res, next) => {
+  try {
+    const result = await adminService.getAdminDownloadsOverview();
+    return res.status(200).json(ApiResponse.success(result, 'Admin downloads overview retrieved.'));
+  } catch (err) {
+    next(err);
+  }
+};
+
+const getAdminDownloadLogs = async (req, res, next) => {
+  try {
+    const result = await adminService.getAdminDownloadLogs(req.query);
+    return res.status(200).json(ApiResponse.success(result, 'Admin download logs retrieved.'));
+  } catch (err) {
+    next(err);
+  }
+};
+
+const revokeDownloadSession = async (req, res, next) => {
+  try {
+    const result = await adminService.revokeDownloadSession(
+      req.user,
+      req.params.sessionId,
+      req.body?.reason,
+      req
+    );
+    return res.status(200).json(ApiResponse.success(result, 'Download session revoked.'));
+  } catch (err) {
+    next(err);
+  }
+};
+
+const getAdminPaymentTransactions = async (req, res, next) => {
+  try {
+    const result = await adminService.getAdminPaymentTransactions(req.query);
+    return res.status(200).json(ApiResponse.success(result, 'Payment transactions retrieved.'));
+  } catch (err) {
+    next(err);
+  }
+};
+
+const updateAdminMembershipPlan = async (req, res, next) => {
+  try {
+    const result = await adminService.updateAdminMembershipPlan(
+      req.user,
+      req.params.tier,
+      req.body,
+      req
+    );
+    return res.status(200).json(ApiResponse.success(result, `Plan '${req.params.tier}' updated.`));
+  } catch (err) {
+    next(err);
+  }
+};
+
+const overrideAdminUserMembership = async (req, res, next) => {
+  try {
+    const result = await adminService.overrideAdminUserMembership(
+      req.user,
+      req.params.userId,
+      req.body,
+      req
+    );
+    return res.status(200).json(ApiResponse.success(result, 'User membership updated.'));
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
   getDashboard,
   getUsers,
@@ -323,5 +392,11 @@ module.exports = {
   createAnnouncement,
   updateAnnouncement,
   deleteAnnouncement,
-  getActiveAnnouncement
+  getActiveAnnouncement,
+  getAdminDownloadsOverview,
+  getAdminDownloadLogs,
+  revokeDownloadSession,
+  getAdminPaymentTransactions,
+  updateAdminMembershipPlan,
+  overrideAdminUserMembership
 };

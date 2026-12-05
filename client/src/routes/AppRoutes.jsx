@@ -55,6 +55,9 @@ const AdminAuditLogsPage = lazy(() => import('../pages/admin/AdminAuditLogsPage'
 const AdminAnalyticsPage = lazy(() => import('../pages/admin/AdminAnalyticsPage'));
 const AdminSettingsPage = lazy(() => import('../pages/admin/AdminSettingsPage'));
 const AdminAnnouncementsPage = lazy(() => import('../pages/admin/AdminAnnouncementsPage'));
+const AdminDownloadsPage = lazy(() => import('../pages/admin/AdminDownloadsPage'));
+const PlansPage = lazy(() => import('../pages/PlansPage'));
+const DownloadsPage = lazy(() => import('../pages/DownloadsPage'));
 
 const PageFallback = () => (
   <div className="min-h-[50vh] flex flex-col items-center justify-center">
@@ -88,6 +91,7 @@ export const AppRoutes = () => {
               <Route path="/admin/analytics" element={<AdminAnalyticsPage />} />
               <Route path="/admin/settings" element={<AdminSettingsPage />} />
               <Route path="/admin/announcements" element={<AdminAnnouncementsPage />} />
+              <Route path="/admin/downloads" element={<AdminDownloadsPage />} />
               <Route path="*" element={<NotFoundPage />} />
             </Routes>
           </Suspense>
@@ -217,6 +221,16 @@ export const AppRoutes = () => {
           <Route path="/playlist/:playlistId" element={<PlaylistPage />} />
           <Route path="/history" element={<WatchHistoryPage />} />
           <Route path="/channel/:channelId" element={<ChannelPage />} />
+          <Route path="/plans" element={<PlansPage />} />
+          <Route path="/subscriptions/plans" element={<PlansPage />} />
+          <Route
+            path="/downloads"
+            element={
+              <ProtectedRoute>
+                <DownloadsPage />
+              </ProtectedRoute>
+            }
+          />
 
           <Route path="/you" element={<PlaceholderPage title="Your Channel & Profile" phase={4} />} />
           <Route path="/explore/:category" element={<PlaceholderPage title="Explore Section" phase={8} />} />

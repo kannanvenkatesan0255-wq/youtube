@@ -78,3 +78,15 @@ export const formatDuration = (totalSeconds = 0) => {
   }
   return `${minutes}:${paddedSeconds}`;
 };
+
+/**
+ * Format byte count into human-readable file size
+ */
+export const formatFileSize = (bytes = 0) => {
+  const num = Number(bytes) || 0;
+  if (num <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const idx = Math.min(units.length - 1, Math.floor(Math.log(num) / Math.log(1024)));
+  const val = num / 1024 ** idx;
+  return `${val >= 10 || idx === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[idx]}`;
+};

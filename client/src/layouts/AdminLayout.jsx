@@ -27,7 +27,8 @@ import {
   Menu,
   X,
   LogOut,
-  ChevronDown
+  ChevronDown,
+  Download
 } from 'lucide-react';
 
 export const AdminLayout = ({ children }) => {
@@ -120,7 +121,16 @@ export const AdminLayout = ({ children }) => {
           to: '/admin/settings',
           label: 'Global Settings',
           icon: <Settings className="w-4 h-4" />
-        }
+        },
+        ...(user?.role !== 'moderator'
+          ? [
+              {
+                to: '/admin/downloads',
+                label: 'Plans & Downloads',
+                icon: <Download className="w-4 h-4 text-blue-500" />
+              }
+            ]
+          : [])
       ]
     }
   ];

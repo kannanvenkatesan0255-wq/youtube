@@ -81,6 +81,40 @@ const platformSettingSchema = new mongoose.Schema(
       min: 1,
       max: 20
     },
+    platformTimezone: {
+      type: String,
+      default: 'UTC'
+    },
+    duplicateDownloadWindowHours: {
+      type: Number,
+      default: 24,
+      min: 0,
+      max: 720
+    },
+    downloadSessionExpiryMinutes: {
+      type: Number,
+      default: 30,
+      min: 5,
+      max: 240
+    },
+    downloadUrlTtlSeconds: {
+      type: Number,
+      default: 300,
+      min: 60,
+      max: 3600
+    },
+    concurrentDownloadEnforcement: {
+      type: Boolean,
+      default: true
+    },
+    deviceLimitEnforcement: {
+      type: Boolean,
+      default: true
+    },
+    downloadsGloballyEnabled: {
+      type: Boolean,
+      default: true
+    },
     updatedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

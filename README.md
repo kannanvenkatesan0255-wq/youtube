@@ -763,7 +763,18 @@ npm run test:engagement --workspace=server
 npm run test:phase7 --workspace=server
 npm run test:phase8 --workspace=server
 npm run test:phase9 --workspace=server
+npm run test:comments --workspace=server
+npm run test:downloads --workspace=server
 ```
+
+---
+
+## 📥 Subscription-Based Video Download Management System
+
+- **Subscription Tiers (`Free`, `Bronze`, `Silver`, `Gold`)**: `Free` strictly enforces 1 eligible video download per day. Paid tier quotas, prices, allowed resolutions, concurrent caps, and device limits are configurable by Administrators in **Admin Control Center -> Plans & Downloads (`/admin/downloads`)**.
+- **Razorpay Checkout & Webhooks**: Server-side order creation (`POST /api/memberships/orders`), timing-safe HMAC-SHA256 payment verification (`POST /api/memberships/verify`), and idempotent webhook processing (`POST /api/webhooks/razorpay`). Configure `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` in `server/.env`.
+- **Quota & Streaming Security**: Atomic MongoDB conditional reservation (`QuotaBucket`), duplicate-download exemption window, short-lived HMAC-signed stream endpoints (`/api/downloads/stream/:sessionId`) with `Range` (`206 Partial Content`) support, Registered Devices management, and automatic quota rollback on failed/expired reservations.
+- Detailed architecture notes: [`docs/DOWNLOADS_SUBSCRIPTIONS_ARCHITECTURE.md`](docs/DOWNLOADS_SUBSCRIPTIONS_ARCHITECTURE.md).
 
 ---
 

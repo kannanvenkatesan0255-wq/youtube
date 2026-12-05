@@ -92,6 +92,28 @@ const config = {
     deleteLimitMinutes: parseInt(process.env.COMMENT_DELETE_LIMIT_MINUTES, 10) || 15,
     duplicateWindowSeconds: parseInt(process.env.COMMENT_DUPLICATE_WINDOW_SECONDS, 10) || 300,
     safeBrowsingApiKey: process.env.GOOGLE_SAFE_BROWSING_API_KEY || ''
+  },
+
+  // Razorpay Billing Configuration
+  razorpay: {
+    keyId: (process.env.RAZORPAY_KEY_ID || '').trim(),
+    keySecret: (process.env.RAZORPAY_KEY_SECRET || '').trim(),
+    webhookSecret: (process.env.RAZORPAY_WEBHOOK_SECRET || '').trim(),
+    get isConfigured() {
+      return Boolean(this.keyId && this.keySecret);
+    }
+  },
+
+  // Subscription-Based Video Download Configuration
+  downloads: {
+    tokenSecret:
+      (process.env.DOWNLOAD_TOKEN_SECRET || '').trim() ||
+      (process.env.JWT_ACCESS_SECRET || '').trim() ||
+      'vidtube-download-hmac-dev-secret-change-me',
+    urlTtlSeconds: Math.max(60, parseInt(process.env.DOWNLOAD_URL_TTL_SECONDS, 10) || 300),
+    sessionTtlMinutes: Math.max(5, parseInt(process.env.DOWNLOAD_SESSION_TTL_MINUTES, 10) || 30),
+    duplicateWindowHours: Math.max(1, parseInt(process.env.DOWNLOAD_DUPLICATE_WINDOW_HOURS, 10) || 24),
+    platformTimezone: (process.env.PLATFORM_TIMEZONE || 'UTC').trim()
   }
 };
 
