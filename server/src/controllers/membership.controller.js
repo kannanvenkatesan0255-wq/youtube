@@ -43,6 +43,7 @@ const getPlans = async (req, res, next) => {
           razorpayTestMode: config.razorpay.isTestMode,
           razorpayKeyId: config.razorpay.isConfigured ? config.razorpay.keyId : null,
           smtpConfigured: config.smtp.isConfigured,
+          adSystemEnabled: Boolean(policy?.adSystemEnabled),
           requirePlanConfirmationBeforePurchase: Boolean(policy?.requirePlanConfirmationBeforePurchase)
         },
         'Membership plans retrieved successfully.'
@@ -93,7 +94,8 @@ const getMyMembership = async (req, res, next) => {
             allowedContentTiers: resolved.effectivePlan.allowedContentTiers || ['free'],
             courseAccess: Boolean(resolved.effectivePlan.courseAccess),
             priorityAccess: Boolean(resolved.effectivePlan.priorityAccess),
-            adFree: Boolean(resolved.effectivePlan.adFree),
+            adFree: Boolean(policy?.adSystemEnabled && resolved.effectivePlan.adFree),
+            adSystemEnabled: Boolean(policy?.adSystemEnabled),
             fasterStreamingPriority: Boolean(resolved.effectivePlan.fasterStreamingPriority),
             dailyWatchLimitMinutes: Number(resolved.effectivePlan.dailyWatchLimitMinutes) || 0
           },

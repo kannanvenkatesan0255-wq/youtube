@@ -20,7 +20,19 @@ const auditLogSchema = new mongoose.Schema(
     },
     targetType: {
       type: String,
-      enum: ['User', 'Channel', 'Video', 'Short', 'Comment', 'Report', 'PlatformSetting', 'Announcement'],
+      enum: [
+        'User',
+        'Channel',
+        'Video',
+        'Short',
+        'Comment',
+        'Report',
+        'PlatformSetting',
+        'Announcement',
+        'MembershipPlan',
+        'UserMembership',
+        'DownloadSession'
+      ],
       required: [true, 'Target entity type is required'],
       index: true
     },

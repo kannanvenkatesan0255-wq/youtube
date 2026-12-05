@@ -72,6 +72,7 @@ export const PlansPage = () => {
     razorpayConfigured: false,
     razorpayTestMode: false,
     smtpConfigured: false,
+    adSystemEnabled: false,
     requirePlanConfirmationBeforePurchase: false
   });
   const [myData, setMyData] = useState(null);
@@ -90,6 +91,7 @@ export const PlansPage = () => {
         razorpayConfigured: Boolean(plansPayload?.razorpayConfigured),
         razorpayTestMode: Boolean(plansPayload?.razorpayTestMode),
         smtpConfigured: Boolean(plansPayload?.smtpConfigured),
+        adSystemEnabled: Boolean(plansPayload?.adSystemEnabled),
         requirePlanConfirmationBeforePurchase: Boolean(
           plansPayload?.requirePlanConfirmationBeforePurchase
         )
@@ -437,10 +439,12 @@ export const PlansPage = () => {
                         <span className="text-neutral-500">Premium Content</span>
                         <span>{plan.premiumContentAccess ? 'Included' : 'Public Only'}</span>
                       </div>
-                      <div className="flex justify-between">
-                        <span className="text-neutral-500">Ad-Free</span>
-                        <span>{plan.adFree ? 'Yes' : 'Standard'}</span>
-                      </div>
+                      {configMeta.adSystemEnabled && (
+                        <div className="flex justify-between">
+                          <span className="text-neutral-500">Ad-Free</span>
+                          <span>{plan.adFree ? 'Yes' : 'Standard'}</span>
+                        </div>
+                      )}
                       <div className="flex justify-between">
                         <span className="text-neutral-500">Renewal Policy</span>
                         <span className="capitalize">{(plan.renewalPolicy || 'manual').replace(/_/g, ' ')}</span>
@@ -626,18 +630,20 @@ export const PlansPage = () => {
                       </td>
                     ))}
                   </tr>
-                  <tr>
-                    <td className="px-4 py-3 font-semibold">Ad-Free Entitlement</td>
-                    {plans.map((p) => (
-                      <td key={p.tier} className="px-4 py-3 text-center">
-                        {p.adFree ? (
-                          <Check className="w-4 h-4 text-emerald-500 mx-auto" />
-                        ) : (
-                          <XIcon className="w-4 h-4 text-neutral-400 mx-auto" />
-                        )}
-                      </td>
-                    ))}
-                  </tr>
+                  {configMeta.adSystemEnabled && (
+                    <tr>
+                      <td className="px-4 py-3 font-semibold">Ad-Free Entitlement</td>
+                      {plans.map((p) => (
+                        <td key={p.tier} className="px-4 py-3 text-center">
+                          {p.adFree ? (
+                            <Check className="w-4 h-4 text-emerald-500 mx-auto" />
+                          ) : (
+                            <XIcon className="w-4 h-4 text-neutral-400 mx-auto" />
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>

@@ -105,13 +105,11 @@ const evaluateVideoPlaybackEntitlements = async ({ user, video }) => {
   // Unauthenticated guests only get Free tier entitlements
   let effectiveTier = 'free';
   let effectivePlan = await getPlanByTier('free');
+  const policy = await getDownloadPolicySettings();
   let watchSnapshot = null;
 
   if (user?._id) {
-    const [resolved, policy] = await Promise.all([
-      resolveEffectiveMembership(user._id),
-      getDownloadPolicySettings()
-    ]);
+    const resolved = await resolveEffectiveMembership(user._id);
     effectiveTier = resolved.effectiveTier;
     effectivePlan = resolved.effectivePlan;
     watchSnapshot = await getDailyWatchSnapshot({
@@ -121,13 +119,15 @@ const evaluateVideoPlaybackEntitlements = async ({ user, video }) => {
     });
   }
 
+  const adFreeEntitled = Boolean(policy?.adSystemEnabled && effectivePlan?.adFree);
+
   // Creator/owner & Admins can always inspect their own content unless visibility rule blocks guests
   if (isPrivateOwner) {
     return {
       allowed: true,
       requiredTier,
       effectiveTier,
-      adFree: Boolean(effectivePlan?.adFree),
+      adFree: adFreeEntitled,
       fasterStreamingPriority: Boolean(effectivePlan?.fasterStreamingPriority),
       allowedStreamingQualities: computeAllowedStreamingQualities({ plan: effectivePlan, video }),
       maxStreamingQuality: effectivePlan?.maxStreamingQuality || '1080p',
@@ -165,7 +165,7 @@ const evaluateVideoPlaybackEntitlements = async ({ user, video }) => {
       lockReason: `Premium course videos require an eligible membership plan with Course Access.`,
       requiredTier,
       effectiveTier,
-      adFree: Boolean(effectivePlan?.adFree),
+      adFree: adFreeEntitled,
       fasterStreamingPriority: false,
       allowedStreamingQualities: [],
       watchSnapshot
@@ -180,7 +180,7 @@ const evaluateVideoPlaybackEntitlements = async ({ user, video }) => {
       lockReason: `Daily watch limit (${watchSnapshot.dailyWatchLimitMinutes} minutes) reached for your ${effectivePlan.name} plan. Upgrade for extended or unlimited daily viewing.`,
       requiredTier,
       effectiveTier,
-      adFree: Boolean(effectivePlan?.adFree),
+      adFree: adFreeEntitled,
       fasterStreamingPriority: false,
       allowedStreamingQualities: [],
       watchSnapshot
@@ -203,7 +203,7 @@ const evaluateVideoPlaybackEntitlements = async ({ user, video }) => {
     allowed: true,
     requiredTier,
     effectiveTier,
-    adFree: Boolean(effectivePlan?.adFree),
+    adFree: adFreeEntitled,
     fasterStreamingPriority: Boolean(effectivePlan?.fasterStreamingPriority),
     allowedStreamingQualities: computeAllowedStreamingQualities({ plan: effectivePlan, video }),
     maxStreamingQuality: effectivePlan?.maxStreamingQuality || '480p',

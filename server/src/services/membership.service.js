@@ -138,7 +138,7 @@ const DEFAULT_PLANS = [
     features: [
       'Full HD 1080p streaming + priority content access',
       'Exclusive Premium Courses unlocked (Silver tier)',
-      'Ad-free entitlement enabled',
+      'Expanded streaming quality & multi-device offline access',
       'Default configurable 15/day & 300/mo downloads on 4 devices'
     ],
     isRecommended: true,
@@ -178,7 +178,7 @@ const DEFAULT_PLANS = [
     features: [
       'Maximum Adaptive HLS & 1080p+ streaming priority',
       'Unlimited daily watch time + Gold-exclusive videos & courses',
-      'Ad-free entitlement enabled across platform',
+      'Highest concurrent download & 6-device allowance',
       'Default configurable 50/day & 1000/mo downloads on 6 devices'
     ],
     isRecommended: false,

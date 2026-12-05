@@ -280,6 +280,13 @@ async function runTests() {
     }
   });
 
+  // Ensure test runner confirms bronze/silver prices & cleans placeholder gate for unit verification
+  const bronzeBeforeConfirm = await MembershipPlan.findOne({ tier: 'bronze' }).lean();
+  const prevBronzePlaceholder = bronzeBeforeConfirm?.isDefaultPlaceholder;
+  const prevSilverPlaceholder = (await MembershipPlan.findOne({ tier: 'silver' }).lean())?.isDefaultPlaceholder;
+  await client.patch('/admin/plans/bronze', { isDefaultPlaceholder: false }, { headers: admin.headers });
+  await client.patch('/admin/plans/silver', { isDefaultPlaceholder: false }, { headers: admin.headers });
+
   // 3. Create Quarterly Bronze order, simulate failed attempt, then verify real HMAC payment
   const bronzeQuarterlyOrder = await client.post(
     '/memberships/orders',
@@ -355,12 +362,12 @@ async function runTests() {
   const recSummary = await reconcilePendingPayments({ limit: 50 });
   assert(recSummary.reconciled >= 1 && fetchCallCount >= 1, `Reconciles orphaned paid order safely: rec=${JSON.stringify(recSummary)}, fetches=${fetchCallCount}`);
 
-  // Verify Silver entitlements unlocked: 1080p, Ad-Free, Silver video, Premium Course!
+  // Verify Silver entitlements unlocked: 1080p, Silver video, Premium Course, and honest adFree=false while adSystemEnabled=false!
   const silverPlayback = await client.get(`/videos/${silverVideo._id}/playback`, {
     headers: memberUser.headers
   });
   assert.strictEqual(silverPlayback.status, 200);
-  assert.strictEqual(silverPlayback.data.data.entitlements.adFree, true);
+  assert.strictEqual(silverPlayback.data.data.entitlements.adFree, false, 'adFree stays false while ad engine is disabled');
   assert(silverPlayback.data.data.entitlements.allowedStreamingQualities.includes('1080p'));
 
   const silverCourse = await client.get(`/courses/${courseId}`, { headers: memberUser.headers });
@@ -420,7 +427,13 @@ async function runTests() {
   assert.strictEqual(adminLifecycle.status, 200);
   assert(adminLifecycle.data.data.logs.some((l) => l.eventType === 'auto_downgraded_free'));
 
-  // Restore test overrides
+  // Restore test overrides & initial placeholder flags cleanly
+  if (prevBronzePlaceholder !== undefined) {
+    await MembershipPlan.updateOne({ tier: 'bronze' }, { $set: { isDefaultPlaceholder: prevBronzePlaceholder } });
+  }
+  if (prevSilverPlaceholder !== undefined) {
+    await MembershipPlan.updateOne({ tier: 'silver' }, { $set: { isDefaultPlaceholder: prevSilverPlaceholder } });
+  }
   _setRazorpayClientForTest(null);
   _setEmailTransporterForTest(null);
   config.razorpay.keyId = prevKeyId;

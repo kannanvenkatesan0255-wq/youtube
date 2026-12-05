@@ -39,3 +39,31 @@ services:
         value: 60
       - key: MAX_THUMBNAIL_SIZE_MB
         value: 10
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      - key: DOWNLOAD_TOKEN_SECRET
+        generateValue: true
+      - key: PLATFORM_TIMEZONE
+        value: UTC
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: 587
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        sync: false
+      - key: SUPPORT_EMAIL
+        sync: false
+      - key: PLATFORM_NAME
+        value: VidTube
+      - key: TRANSLATION_PROVIDER
+        value: google
+      - key: TRANSLATION_API_KEY
+        sync: false

@@ -117,6 +117,10 @@ const platformSettingSchema = new mongoose.Schema(
     },
     requirePlanConfirmationBeforePurchase: {
       type: Boolean,
+      default: true
+    },
+    adSystemEnabled: {
+      type: Boolean,
       default: false
     },
     invoiceBusinessDetails: {

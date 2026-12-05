@@ -368,6 +368,11 @@ async function runTests() {
   );
   assert.strictEqual(deviceBlocked.status, 403, 'Free plan device limit (1) blocks second device');
 
+  // Temporarily confirm bronze tier so unconfigured Razorpay test verifies 503 key check (restored at cleanup)
+  const bronzePlanDoc = await MembershipPlan.findOne({ tier: 'bronze' }).lean();
+  const prevBronzePlaceholder = bronzePlanDoc?.isDefaultPlaceholder;
+  await client.patch('/admin/plans/bronze', { isDefaultPlaceholder: false }, { headers: admin.headers });
+
   // 10. Razorpay honest 503 when unconfigured, then genuine HMAC order + signature + webhook checks
   const prevKeyId = config.razorpay.keyId;
   const prevKeySecret = config.razorpay.keySecret;
@@ -516,7 +521,10 @@ async function runTests() {
   assert.strictEqual(expiredResolved.effectiveTier, 'free', 'Expired paid subscription auto-reverts to Free');
   assert.strictEqual(expiredResolved.wasExpired, true);
 
-  // Restore razorpay config
+  // Restore razorpay config & placeholder flag cleanly
+  if (prevBronzePlaceholder !== undefined) {
+    await MembershipPlan.updateOne({ tier: 'bronze' }, { $set: { isDefaultPlaceholder: prevBronzePlaceholder } });
+  }
   _setRazorpayClientForTest(null);
   config.razorpay.keyId = prevKeyId;
   config.razorpay.keySecret = prevKeySecret;

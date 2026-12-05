@@ -256,7 +256,9 @@ export const SubscriptionDashboardPage = () => {
           </div>
           <p className="text-xl font-bold uppercase">{entitlements.maxStreamingQuality || '480p'}</p>
           <p className="text-[11px] text-neutral-500">
-            Ad-Free: <strong>{entitlements.adFree ? 'Enabled' : 'No'}</strong>
+            {entitlements.adSystemEnabled
+              ? `Ad-Free: ${entitlements.adFree ? 'Enabled' : 'Standard'}`
+              : 'Adaptive playback supported'}
           </p>
         </div>
 
