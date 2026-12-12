@@ -370,18 +370,21 @@ const verifyCheckoutPayment = async ({
     throw new ApiError(403, 'You are not authorized to verify this payment order.');
   }
 
-  if (tx.status === PAYMENT_STATUS.CAPTURED && tx.razorpayPaymentId === razorpayPaymentId) {
-    const resolved = await resolveEffectiveMembership(userId);
-    const { Invoice } = require('../models/Invoice');
-    const invoice = await Invoice.findOne({ transaction: tx._id }).lean();
-    return {
-      verified: true,
-      idempotent: true,
-      transaction: tx.toObject(),
-      membership: resolved.membership,
-      plan: resolved.effectivePlan,
-      invoice
-    };
+  if (tx.status === PAYMENT_STATUS.CAPTURED) {
+    if (tx.razorpayPaymentId === razorpayPaymentId) {
+      const resolved = await resolveEffectiveMembership(userId);
+      const { Invoice } = require('../models/Invoice');
+      const invoice = await Invoice.findOne({ transaction: tx._id }).lean();
+      return {
+        verified: true,
+        idempotent: true,
+        transaction: tx.toObject(),
+        membership: resolved.membership,
+        plan: resolved.effectivePlan,
+        invoice
+      };
+    }
+    throw new ApiError(409, 'This order has already been paid and verified with another payment ID.');
   }
 
   if (tx.status === PAYMENT_STATUS.REFUNDED) {
@@ -426,19 +429,27 @@ const verifyCheckoutPayment = async ({
   }
 
   let verifiedPaymentMethod = '';
-  if (!customClientOverride && !secretOverride && !razorpaySubscriptionId && config.razorpay.isConfigured) {
+  if (!secretOverride && !razorpaySubscriptionId && (config.razorpay.isConfigured || customClientOverride)) {
     try {
       const rzp = getRazorpayClient();
       if (rzp?.payments?.fetch) {
         const paymentEntity = await rzp.payments.fetch(razorpayPaymentId);
         if (!paymentEntity || paymentEntity.order_id !== lookupOrderId) {
-          throw new ApiError(400, 'Payment verification failed: payment does not match this order.');
+          tx.status = PAYMENT_STATUS.FAILED;
+          tx.verificationStatus = 'failed';
+          tx.failureReason = 'Payment verification failed: payment does not match this order.';
+          await tx.save();
+          throw new ApiError(400, tx.failureReason);
         }
         if (
           Number(paymentEntity.amount) !== Number(tx.amountInPaise) ||
           String(paymentEntity.currency || 'INR').toUpperCase() !== String(tx.currency || 'INR').toUpperCase()
         ) {
-          throw new ApiError(400, 'Payment verification failed: payment amount or currency mismatch.');
+          tx.status = PAYMENT_STATUS.FAILED;
+          tx.verificationStatus = 'failed';
+          tx.failureReason = 'Payment verification failed: payment amount or currency mismatch.';
+          await tx.save();
+          throw new ApiError(400, tx.failureReason);
         }
         if (paymentEntity.status === 'authorized' && rzp.payments.capture) {
           const captured = await rzp.payments.capture(
@@ -454,10 +465,11 @@ const verifyCheckoutPayment = async ({
           }
           verifiedPaymentMethod = captured.method || paymentEntity.method || '';
         } else if (paymentEntity.status !== 'captured') {
-          throw new ApiError(
-            400,
-            `Payment verification failed: payment is '${paymentEntity.status}' rather than captured.`
-          );
+          tx.status = PAYMENT_STATUS.FAILED;
+          tx.verificationStatus = 'failed';
+          tx.failureReason = `Payment verification failed: payment is '${paymentEntity.status}' rather than captured.`;
+          await tx.save();
+          throw new ApiError(400, tx.failureReason);
         } else {
           verifiedPaymentMethod = paymentEntity.method || '';
         }

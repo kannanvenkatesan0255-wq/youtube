@@ -22,6 +22,7 @@
     "test:auth": "node src/tests/auth.test.js",
     "test:downloads": "node src/tests/downloads_subscriptions.test.js",
     "test:subscriptions": "node src/tests/subscriptions_full.test.js",
+    "test:razorpay": "node src/tests/razorpay_payment_flow.test.js",
     "test:google-auth": "node src/tests/google_auth.test.js"
   },
   "dependencies": {
