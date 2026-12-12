@@ -126,11 +126,12 @@ export const GoogleContinueButton = ({ onSuccess, label = 'Continue with Google'
         // Render Google's native popup trigger invisibly over our exact YouTube-style button
         if (overlayRef.current) {
           overlayRef.current.innerHTML = '';
+          const btnWidth = Math.min(400, Math.max(200, overlayRef.current.offsetWidth || 360));
           gsi.renderButton(overlayRef.current, {
             type: 'standard',
             theme: 'outline',
             size: 'large',
-            width: overlayRef.current.offsetWidth || 360
+            width: btnWidth
           });
         }
         setGsiReady(true);
@@ -200,12 +201,14 @@ export const GoogleContinueButton = ({ onSuccess, label = 'Continue with Google'
           <span>{isVerifying ? 'Signing in with Google...' : label}</span>
         </button>
 
-        {/* Transparent GIS native trigger overlay when configured */}
-        {clientId && gsiReady && !isVerifying && (
+        {/* Transparent GIS native trigger overlay kept mounted whenever clientId exists */}
+        {clientId && (
           <div
             ref={overlayRef}
             aria-hidden="true"
-            className="absolute inset-0 opacity-[0.01] overflow-hidden rounded-full cursor-pointer flex items-center justify-center [&>*]:w-full"
+            className={`absolute inset-0 opacity-[0.01] overflow-hidden rounded-full flex items-center justify-center [&>*]:w-full [&>*]:scale-y-125 ${
+              gsiReady && !isVerifying ? 'pointer-events-auto cursor-pointer' : 'pointer-events-none'
+            }`}
           />
         )}
       </div>
