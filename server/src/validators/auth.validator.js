@@ -176,11 +176,21 @@ const validateChangePassword = (req, res, next) => {
   next();
 };
 
+const validateGoogleAuth = (req, res, next) => {
+  const token = req.body?.credential || req.body?.idToken;
+  if (!token || typeof token !== 'string' || !token.trim()) {
+    return next(new ApiError(400, 'Google ID token credential is required.'));
+  }
+  req.body.credential = token.trim();
+  next();
+};
+
 module.exports = {
   validateRegister,
   validateLogin,
   validateForgotPassword,
   validateResetPassword,
   validateUpdateProfile,
-  validateChangePassword
+  validateChangePassword,
+  validateGoogleAuth
 };

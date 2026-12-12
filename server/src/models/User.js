@@ -37,8 +37,20 @@ const userSchema = new mongoose.Schema(
     },
     passwordHash: {
       type: String,
-      required: [true, 'Password is required'],
+      required: function () {
+        return this.authProvider !== 'google';
+      },
       select: false
+    },
+    authProvider: {
+      type: String,
+      enum: ['local', 'google'],
+      default: 'local',
+      index: true
+    },
+    googleId: {
+      type: String,
+      default: undefined
     },
     avatar: {
       type: String,
@@ -148,9 +160,14 @@ const userSchema = new mongoose.Schema(
   }
 );
 
-// Hash password before saving if modified
+userSchema.index(
+  { googleId: 1 },
+  { unique: true, partialFilterExpression: { googleId: { $type: 'string' } } }
+);
+
+// Hash password before saving if modified and non-empty
 userSchema.pre('save', async function (next) {
-  if (!this.isModified('passwordHash')) {
+  if (!this.passwordHash || !this.isModified('passwordHash')) {
     return next();
   }
   try {
@@ -164,6 +181,9 @@ userSchema.pre('save', async function (next) {
 
 // Compare candidate password with stored bcrypt hash
 userSchema.methods.isPasswordCorrect = async function (candidatePassword) {
+  if (!this.passwordHash || !candidatePassword) {
+    return false;
+  }
   return await bcrypt.compare(candidatePassword, this.passwordHash);
 };
 

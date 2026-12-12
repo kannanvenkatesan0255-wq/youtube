@@ -15,6 +15,8 @@ const {
   clearTokenCookies
 } = require('../utils/token');
 const { sendPasswordResetEmail } = require('../services/email.service');
+const { verifyGoogleIdToken, generateUniqueUsername } = require('../services/googleAuth.service');
+const { config } = require('../config/env');
 const { logger } = require('../utils/logger');
 
 /**
@@ -110,6 +112,15 @@ const login = async (req, res, next) => {
 
     if (!user) {
       return next(new ApiError(401, 'Invalid email/username or password.'));
+    }
+
+    if (!user.passwordHash) {
+      return next(
+        new ApiError(
+          401,
+          'This account uses Google Sign-In. Please click "Continue with Google" or use Forgot Password to set a password.'
+        )
+      );
     }
 
     // Verify bcrypt password
@@ -351,6 +362,199 @@ const resetPassword = async (req, res, next) => {
   }
 };
 
+/**
+ * @route   GET /api/auth/google/config
+ * @desc    Return public Google Client ID configuration status (no secrets exposed)
+ * @access  Public
+ */
+const getGoogleAuthConfig = async (_req, res) => {
+  return res.status(200).json(
+    ApiResponse.success(
+      {
+        configured: config.google.isConfigured,
+        clientId: config.google.clientId || null
+      },
+      'Google Sign-In configuration retrieved.'
+    )
+  );
+};
+
+/**
+ * @route   POST /api/auth/google
+ * @desc    Verify Google ID token and authenticate or provision VidTube user
+ * @access  Public
+ */
+const googleLogin = async (req, res, next) => {
+  try {
+    const token = req.body.credential || req.body.idToken;
+    const verified = await verifyGoogleIdToken(token);
+
+    // 1. Lookup existing Google-linked account by verified Google sub ID
+    let user = await User.findOne({ googleId: verified.googleId })
+      .select('+refreshToken')
+      .populate('channel');
+
+    let isNewUser = false;
+
+    if (!user) {
+      // 2. Check if another account already owns this verified email
+      const emailOwner = await User.findOne({ email: verified.email })
+        .select('+refreshToken')
+        .populate('channel');
+
+      if (emailOwner) {
+        // Security requirement: never silently link an email/password account without user verification
+        if (!emailOwner.googleId) {
+          return next(
+            new ApiError(
+              409,
+              'An account with this email already exists using email/password sign-in. Sign in with your password first to securely link Google.',
+              [{ code: 'ACCOUNT_CONFLICT' }]
+            )
+          );
+        }
+        user = emailOwner;
+      } else {
+        // 3. Create new verified Google user + default Channel safely against concurrent race duplicates
+        isNewUser = true;
+        const username = await generateUniqueUsername({
+          name: verified.name,
+          email: verified.email
+        });
+
+        try {
+          user = new User({
+            name: verified.name,
+            username,
+            email: verified.email,
+            authProvider: 'google',
+            googleId: verified.googleId,
+            avatar: verified.picture || '',
+            isEmailVerified: true
+          });
+          await user.save();
+
+          const channel = new Channel({
+            name: user.name,
+            handle: `@${user.username}`,
+            owner: user._id,
+            description: `Welcome to ${user.name}'s official VidTube channel!`,
+            avatar: user.avatar || ''
+          });
+          await channel.save();
+
+          user.channel = channel._id;
+          await user.save();
+          user = await User.findById(user._id).select('+refreshToken').populate('channel');
+        } catch (err) {
+          if (err.code === 11000) {
+            user = await User.findOne({ googleId: verified.googleId })
+              .select('+refreshToken')
+              .populate('channel');
+            if (!user) {
+              return next(
+                new ApiError(
+                  409,
+                  'An account with this email already exists. Please try signing in again.'
+                )
+              );
+            }
+            isNewUser = false;
+          } else {
+            throw err;
+          }
+        }
+      }
+    }
+
+    if (user.accountStatus !== 'active') {
+      return next(
+        new ApiError(403, `Your account has been ${user.accountStatus}. Please contact support.`)
+      );
+    }
+
+    // Backfill avatar from Google profile only if user has not set a custom avatar yet
+    if (!user.avatar && verified.picture) {
+      user.avatar = verified.picture;
+      if (user.channel && !user.channel.avatar) {
+        await Channel.findByIdAndUpdate(user.channel._id, { $set: { avatar: verified.picture } });
+      }
+    }
+
+    const accessToken = generateAccessToken(user);
+    const refreshToken = generateRefreshToken(user);
+
+    user.refreshToken = refreshToken;
+    await user.save();
+
+    setTokenCookies(res, accessToken, refreshToken);
+
+    logger.success(
+      `${isNewUser ? 'Registered' : 'Authenticated'} Google user: ${user.username} (${user.email})`
+    );
+
+    return res.status(isNewUser ? 201 : 200).json(
+      ApiResponse.success(
+        {
+          user,
+          channel: user.channel,
+          accessToken,
+          isNewUser
+        },
+        isNewUser ? 'Account created with Google.' : 'Signed in with Google successfully.'
+      )
+    );
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @route   POST /api/auth/google/link
+ * @desc    Explicitly link Google account for an already authenticated email/password user
+ * @access  Private
+ */
+const linkGoogleAccount = async (req, res, next) => {
+  try {
+    const token = req.body.credential || req.body.idToken;
+    const verified = await verifyGoogleIdToken(token);
+
+    if (verified.email !== req.user.email.toLowerCase()) {
+      return next(
+        new ApiError(
+          403,
+          'Verified Google email does not match your signed-in VidTube account email.'
+        )
+      );
+    }
+
+    const existingGoogleOwner = await User.findOne({ googleId: verified.googleId }).lean();
+    if (existingGoogleOwner && existingGoogleOwner._id.toString() !== req.user._id.toString()) {
+      return next(
+        new ApiError(409, 'This Google account is already linked to another VidTube user.')
+      );
+    }
+
+    const user = await User.findByIdAndUpdate(
+      req.user._id,
+      {
+        $set: {
+          googleId: verified.googleId,
+          isEmailVerified: true,
+          ...(verified.picture && !req.user.avatar ? { avatar: verified.picture } : {})
+        }
+      },
+      { new: true }
+    ).populate('channel');
+
+    return res.status(200).json(
+      ApiResponse.success({ user, channel: user.channel }, 'Google account linked securely.')
+    );
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   register,
   login,
@@ -358,5 +562,8 @@ module.exports = {
   getMe,
   refreshToken,
   forgotPassword,
-  resetPassword
+  resetPassword,
+  getGoogleAuthConfig,
+  googleLogin,
+  linkGoogleAccount
 };

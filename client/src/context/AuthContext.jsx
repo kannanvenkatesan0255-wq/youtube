@@ -42,7 +42,7 @@ export const AuthProvider = ({ children }) => {
   }, [checkSession]);
 
   /**
-   * Sign In
+   * Sign In with Email / Username
    */
   const login = async (identifier, password) => {
     setAuthError(null);
@@ -58,6 +58,34 @@ export const AuthProvider = ({ children }) => {
       const message = error.message || 'Failed to sign in. Please check your credentials.';
       setAuthError(message);
       return { success: false, error: message };
+    }
+  };
+
+  /**
+   * Sign In / Register with verified Google ID Token
+   */
+  const loginWithGoogle = async (credential) => {
+    setAuthError(null);
+    try {
+      const res = await authService.googleLogin(credential);
+      const authenticatedUser = res.data.user;
+      const userChannel = res.data.channel || authenticatedUser.channel;
+
+      setUser(authenticatedUser);
+      setChannel(userChannel);
+      return {
+        success: true,
+        user: authenticatedUser,
+        isNewUser: Boolean(res.data?.isNewUser)
+      };
+    } catch (error) {
+      const message = error.message || 'Google Sign-In failed. Please try again.';
+      setAuthError(message);
+      return {
+        success: false,
+        error: message,
+        code: error.errors?.[0]?.code || null
+      };
     }
   };
 
@@ -173,6 +201,7 @@ export const AuthProvider = ({ children }) => {
     authError,
     clearAuthError: () => setAuthError(null),
     login,
+    loginWithGoogle,
     register,
     logout,
     updateProfile,

@@ -126,6 +126,14 @@ const config = {
     sessionTtlMinutes: Math.max(5, parseInt(process.env.DOWNLOAD_SESSION_TTL_MINUTES, 10) || 30),
     duplicateWindowHours: Math.max(1, parseInt(process.env.DOWNLOAD_DUPLICATE_WINDOW_HOURS, 10) || 24),
     platformTimezone: (process.env.PLATFORM_TIMEZONE || 'UTC').trim()
+  },
+
+  // Google OAuth 2.0 / Identity Services Configuration
+  google: {
+    clientId: (process.env.GOOGLE_CLIENT_ID || '').trim(),
+    get isConfigured() {
+      return Boolean(this.clientId);
+    }
   }
 };
 

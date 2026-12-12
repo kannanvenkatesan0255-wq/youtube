@@ -766,7 +766,16 @@ npm run test:phase9 --workspace=server
 npm run test:comments --workspace=server
 npm run test:downloads --workspace=server
 npm run test:subscriptions --workspace=server
+npm run test:google-auth --workspace=server
 ```
+
+---
+
+## 🔐 Google Sign-In ("Continue with Google") Integration
+
+- **YouTube-Style OAuth UX**: Crisp white rounded **Continue with Google** button with the official multicolour Google logo below an `OR` divider on `/login` and `/register` ([`GoogleContinueButton.jsx`](client/src/components/auth/GoogleContinueButton.jsx)).
+- **Verified Backend OAuth 2.0**: Backend verifies Google Identity Services ID tokens with `google-auth-library` (`OAuth2Client.verifyIdToken`), validates audience & `email_verified`, creates/authenticates users cleanly with default channels, blocks silent collision on existing email/password accounts (`409` conflict until explicitly linked), and issues standard VidTube JWT + HttpOnly cookies (`POST /api/auth/google`, `GET /api/auth/google/config`, `POST /api/auth/google/link`).
+- **Setup**: Set matching `GOOGLE_CLIENT_ID` in `server/.env` and `VITE_GOOGLE_CLIENT_ID` in `client/.env`. Full instructions in [`docs/GOOGLE_SIGNIN_SETUP.md`](docs/GOOGLE_SIGNIN_SETUP.md).
 
 ---
 

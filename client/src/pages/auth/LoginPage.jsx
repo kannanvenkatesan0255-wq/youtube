@@ -8,6 +8,7 @@ import { Eye, EyeOff, AlertCircle } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import Logo from '../../components/common/Logo';
 import Button from '../../components/common/Button';
+import GoogleContinueButton from '../../components/auth/GoogleContinueButton';
 
 export const LoginPage = () => {
   const { login, authError, clearAuthError } = useAuth();
@@ -170,6 +171,16 @@ export const LoginPage = () => {
             </Button>
           </div>
         </form>
+
+        {/* YouTube-Style Google Sign-In Option */}
+        <div className="mt-4">
+          <GoogleContinueButton
+            onSuccess={() => {
+              const target = location.state?.from?.pathname || '/';
+              navigate(target, { replace: true });
+            }}
+          />
+        </div>
 
         {/* Footer / Create Account Link */}
         <div className="mt-8 pt-6 border-t border-neutral-200 dark:border-neutral-800 text-center text-xs text-[#606060] dark:text-[#aaaaaa]">

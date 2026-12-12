@@ -1,6 +1,6 @@
 /**
  * Authentication Routes
- * VidTube Platform Architecture - Phase 2
+ * VidTube Platform Architecture - Phase 2 & Google OAuth 2.0
  */
 const { Router } = require('express');
 const {
@@ -10,13 +10,17 @@ const {
   getMe,
   refreshToken,
   forgotPassword,
-  resetPassword
+  resetPassword,
+  getGoogleAuthConfig,
+  googleLogin,
+  linkGoogleAccount
 } = require('../controllers/auth.controller');
 const {
   validateRegister,
   validateLogin,
   validateForgotPassword,
-  validateResetPassword
+  validateResetPassword,
+  validateGoogleAuth
 } = require('../validators/auth.validator');
 const {
   authLimiter,
@@ -31,8 +35,13 @@ const router = Router();
 // Registration
 router.post('/register', registerLimiter, validateRegister, register);
 
-// Login
+// Email / Username + Password Login
 router.post('/login', loginLimiter, validateLogin, login);
+
+// Google OAuth / Identity Services Authentication
+router.get('/google/config', getGoogleAuthConfig);
+router.post('/google', authLimiter, validateGoogleAuth, googleLogin);
+router.post('/google/link', authenticate, validateGoogleAuth, linkGoogleAccount);
 
 // Logout
 router.post('/logout', logout);

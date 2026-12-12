@@ -9,6 +9,7 @@ import { useAuth } from '../../hooks/useAuth';
 import Logo from '../../components/common/Logo';
 import Button from '../../components/common/Button';
 import PasswordStrength from '../../components/common/PasswordStrength';
+import GoogleContinueButton from '../../components/auth/GoogleContinueButton';
 
 export const RegisterPage = () => {
   const { register, authError, clearAuthError } = useAuth();
@@ -300,6 +301,13 @@ export const RegisterPage = () => {
             </Button>
           </div>
         </form>
+
+        {/* YouTube-Style Google Sign-In Option */}
+        <div className="mt-4">
+          <GoogleContinueButton
+            onSuccess={() => navigate('/', { replace: true })}
+          />
+        </div>
 
         {/* Footer Link */}
         <div className="mt-8 pt-6 border-t border-neutral-200 dark:border-neutral-800 text-center text-xs text-[#606060] dark:text-[#aaaaaa]">

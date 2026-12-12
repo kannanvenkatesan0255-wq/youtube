@@ -127,10 +127,12 @@ const changePassword = async (req, res, next) => {
       return next(new ApiError(404, 'User not found.'));
     }
 
-    // Verify current password
-    const isMatch = await user.isPasswordCorrect(currentPassword);
-    if (!isMatch) {
-      return next(new ApiError(400, 'Current password entered is incorrect.'));
+    // Verify current password if user already has a local passwordHash; allow Google-only accounts to set an initial password
+    if (user.passwordHash) {
+      const isMatch = await user.isPasswordCorrect(currentPassword);
+      if (!isMatch) {
+        return next(new ApiError(400, 'Current password entered is incorrect.'));
+      }
     }
 
     // Set new password (pre-save hook hashes it)

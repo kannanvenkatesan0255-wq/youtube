@@ -20,6 +20,27 @@ export const authService = {
   },
 
   /**
+   * Fetch public Google Sign-In Client ID status
+   */
+  getGoogleConfig: () => {
+    return api.get('/auth/google/config');
+  },
+
+  /**
+   * Authenticate with verified Google Identity Services ID token
+   */
+  googleLogin: (credential) => {
+    return api.post('/auth/google', { credential });
+  },
+
+  /**
+   * Securely link Google account while signed in
+   */
+  linkGoogle: (credential) => {
+    return api.post('/auth/google/link', { credential });
+  },
+
+  /**
    * Log out user
    */
   logout: () => {
