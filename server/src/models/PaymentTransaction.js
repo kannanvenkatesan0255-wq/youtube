@@ -53,9 +53,7 @@ const paymentTransactionSchema = new mongoose.Schema(
     },
     razorpayPaymentId: {
       type: String,
-      default: null,
-      sparse: true,
-      unique: true
+      default: undefined
     },
     razorpaySubscriptionId: {
       type: String,
@@ -135,6 +133,10 @@ const paymentTransactionSchema = new mongoose.Schema(
 
 paymentTransactionSchema.index({ user: 1, createdAt: -1 });
 paymentTransactionSchema.index({ status: 1, createdAt: -1 });
+paymentTransactionSchema.index(
+  { razorpayPaymentId: 1 },
+  { unique: true, partialFilterExpression: { razorpayPaymentId: { $type: 'string' } } }
+);
 
 const PaymentTransaction = mongoose.model('PaymentTransaction', paymentTransactionSchema);
 

@@ -504,7 +504,7 @@ export const PlansPage = () => {
                     ) : (
                       <button
                         type="button"
-                        disabled={processingTier === plan.tier}
+                        disabled={Boolean(processingTier)}
                         onClick={() => handleSubscribeOrRenew(plan)}
                         className="w-full py-2.5 rounded-full text-xs font-semibold bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white transition flex items-center justify-center gap-2"
                       >

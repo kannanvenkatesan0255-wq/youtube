@@ -425,10 +425,57 @@ const verifyCheckoutPayment = async ({
     throw new ApiError(400, 'Payment verification failed: order amount mismatch.');
   }
 
+  let verifiedPaymentMethod = '';
+  if (!customClientOverride && !secretOverride && !razorpaySubscriptionId && config.razorpay.isConfigured) {
+    try {
+      const rzp = getRazorpayClient();
+      if (rzp?.payments?.fetch) {
+        const paymentEntity = await rzp.payments.fetch(razorpayPaymentId);
+        if (!paymentEntity || paymentEntity.order_id !== lookupOrderId) {
+          throw new ApiError(400, 'Payment verification failed: payment does not match this order.');
+        }
+        if (
+          Number(paymentEntity.amount) !== Number(tx.amountInPaise) ||
+          String(paymentEntity.currency || 'INR').toUpperCase() !== String(tx.currency || 'INR').toUpperCase()
+        ) {
+          throw new ApiError(400, 'Payment verification failed: payment amount or currency mismatch.');
+        }
+        if (paymentEntity.status === 'authorized' && rzp.payments.capture) {
+          const captured = await rzp.payments.capture(
+            razorpayPaymentId,
+            tx.amountInPaise,
+            tx.currency || 'INR'
+          );
+          if (!captured || captured.status !== 'captured') {
+            throw new ApiError(
+              402,
+              `Payment is authorized but not captured yet (status: ${captured?.status || 'authorized'}).`
+            );
+          }
+          verifiedPaymentMethod = captured.method || paymentEntity.method || '';
+        } else if (paymentEntity.status !== 'captured') {
+          throw new ApiError(
+            400,
+            `Payment verification failed: payment is '${paymentEntity.status}' rather than captured.`
+          );
+        } else {
+          verifiedPaymentMethod = paymentEntity.method || '';
+        }
+      }
+    } catch (fetchErr) {
+      if (fetchErr instanceof ApiError) throw fetchErr;
+      throw new ApiError(
+        502,
+        `Unable to confirm payment status with Razorpay: ${fetchErr?.error?.description || fetchErr.message}`
+      );
+    }
+  }
+
   const finalized = await finalizeCapturedPayment({
     tx,
     paymentId: razorpayPaymentId,
     signature: razorpaySignature,
+    paymentMethod: verifiedPaymentMethod,
     verifiedVia: 'checkout_verify',
     razorpaySubscriptionId
   });
