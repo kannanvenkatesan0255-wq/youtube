@@ -13,14 +13,18 @@ const {
   resetPassword,
   getGoogleAuthConfig,
   googleLogin,
-  linkGoogleAccount
+  linkGoogleAccount,
+  sendLoginOtp,
+  verifyLoginOtp
 } = require('../controllers/auth.controller');
 const {
   validateRegister,
   validateLogin,
   validateForgotPassword,
   validateResetPassword,
-  validateGoogleAuth
+  validateGoogleAuth,
+  validateOtpSend,
+  validateOtpVerify
 } = require('../validators/auth.validator');
 const {
   authLimiter,
@@ -42,6 +46,11 @@ router.post('/login', loginLimiter, validateLogin, login);
 router.get('/google/config', getGoogleAuthConfig);
 router.post('/google', authLimiter, validateGoogleAuth, googleLogin);
 router.post('/google/link', authenticate, validateGoogleAuth, linkGoogleAccount);
+
+// Two-Step Security OTP Challenges (Login & Google Risk Verification)
+router.post('/otp/send', authLimiter, validateOtpSend, sendLoginOtp);
+router.post('/otp/resend', authLimiter, validateOtpSend, sendLoginOtp);
+router.post('/otp/verify', authLimiter, validateOtpVerify, verifyLoginOtp);
 
 // Logout
 router.post('/logout', logout);

@@ -10,6 +10,7 @@ import Logo from '../../components/common/Logo';
 import Button from '../../components/common/Button';
 import PasswordStrength from '../../components/common/PasswordStrength';
 import GoogleContinueButton from '../../components/auth/GoogleContinueButton';
+import OtpVerificationPanel from '../../components/auth/OtpVerificationPanel';
 
 export const RegisterPage = () => {
   const { register, authError, clearAuthError } = useAuth();
@@ -28,6 +29,7 @@ export const RegisterPage = () => {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [clientErrors, setClientErrors] = useState({});
+  const [otpChallenge, setOtpChallenge] = useState(null);
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
@@ -303,11 +305,25 @@ export const RegisterPage = () => {
         </form>
 
         {/* YouTube-Style Google Sign-In Option */}
-        <div className="mt-4">
-          <GoogleContinueButton
-            onSuccess={() => navigate('/', { replace: true })}
-          />
-        </div>
+        {otpChallenge ? (
+          <div className="mt-4">
+            <OtpVerificationPanel
+              challenge={otpChallenge}
+              onSuccess={() => navigate('/', { replace: true })}
+              onCancel={() => {
+                setOtpChallenge(null);
+                clearAuthError();
+              }}
+            />
+          </div>
+        ) : (
+          <div className="mt-4">
+            <GoogleContinueButton
+              onOtpRequired={(challenge) => setOtpChallenge(challenge)}
+              onSuccess={() => navigate('/', { replace: true })}
+            />
+          </div>
+        )}
 
         {/* Footer Link */}
         <div className="mt-8 pt-6 border-t border-neutral-200 dark:border-neutral-800 text-center text-xs text-[#606060] dark:text-[#aaaaaa]">

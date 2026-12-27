@@ -8,13 +8,15 @@ const { config } = require('../config/env');
 /**
  * Generate short-lived Access Token (15 minutes)
  */
-const generateAccessToken = (user) => {
+const generateAccessToken = (user, sessionId = null) => {
   return jwt.sign(
     {
       id: user._id,
       role: user.role,
       email: user.email,
-      username: user.username
+      username: user.username,
+      tokenType: 'access',
+      ...(sessionId ? { sid: sessionId } : {})
     },
     config.jwtSecret,
     { expiresIn: config.jwtExpiresIn }
@@ -24,10 +26,12 @@ const generateAccessToken = (user) => {
 /**
  * Generate long-lived Refresh Token (7 days)
  */
-const generateRefreshToken = (user) => {
+const generateRefreshToken = (user, sessionId = null) => {
   return jwt.sign(
     {
-      id: user._id
+      id: user._id,
+      tokenType: 'refresh',
+      ...(sessionId ? { sid: sessionId } : {})
     },
     config.jwtRefreshSecret,
     { expiresIn: config.jwtRefreshExpiresIn }

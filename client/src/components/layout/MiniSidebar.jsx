@@ -4,7 +4,7 @@
  */
 import React from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { Home, Film, Tv, UserCheck } from 'lucide-react';
+import { Home, Film, Tv, UserCheck, Video } from 'lucide-react';
 import { useSidebar } from '../../hooks/useSidebar';
 
 export const MiniSidebar = () => {
@@ -20,6 +20,7 @@ export const MiniSidebar = () => {
     { label: 'Home', icon: <Home className="w-5 h-5" />, to: '/' },
     { label: 'Shorts', icon: <Film className="w-5 h-5 text-[#FF0033]" />, to: '/shorts' },
     { label: 'Subscriptions', icon: <Tv className="w-5 h-5" />, to: '/subscriptions' },
+    { label: 'Meet', icon: <Video className="w-5 h-5 text-blue-500" />, to: '/meetings' },
     { label: 'You', icon: <UserCheck className="w-5 h-5" />, to: '/you' }
   ];
 

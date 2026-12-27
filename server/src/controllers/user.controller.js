@@ -37,7 +37,8 @@ const updateProfile = async (req, res, next) => {
       preferredLanguage,
       publicLocation,
       showLocationPublicly,
-      notificationPreferences
+      notificationPreferences,
+      autoplayNext
     } = req.body;
     const user = await User.findById(req.user._id);
 
@@ -68,6 +69,10 @@ const updateProfile = async (req, res, next) => {
 
     if (showLocationPublicly !== undefined) {
       user.showLocationPublicly = showLocationPublicly;
+    }
+
+    if (typeof autoplayNext === 'boolean') {
+      user.autoplayNext = autoplayNext;
     }
 
     if (notificationPreferences && typeof notificationPreferences === 'object') {
@@ -186,9 +191,108 @@ const updateAvatar = async (req, res, next) => {
   }
 };
 
+/**
+ * @route   PATCH /api/users/theme
+ * @desc    Update theme mode (auto/manual) and/or manual themePreference (light/dark)
+ * @access  Private
+ */
+const updateThemePreference = async (req, res, next) => {
+  try {
+    const { themeMode, themePreference } = req.body;
+    const { computeIstTheme } = require('../services/theme.service');
+    const user = await User.findById(req.user._id).populate('channel');
+
+    if (!user) {
+      return next(new ApiError(404, 'User not found.'));
+    }
+
+    if (themeMode === 'auto') {
+      user.themeMode = 'auto';
+      // Optional immediate preference stay untouched or preserve until next login as required;
+      // also return current IST preview so frontend knows what next login will compute.
+    } else if (themeMode === 'manual' || themePreference !== undefined) {
+      user.themeMode = 'manual';
+      if (themePreference) {
+        user.themePreference = themePreference;
+      }
+    }
+
+    await user.save();
+    const istPreview = computeIstTheme();
+
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          user,
+          theme: {
+            themeMode: user.themeMode,
+            themePreference: user.themePreference,
+            lastAutomaticThemeUpdate: user.lastAutomaticThemeUpdate,
+            istPreviewTheme: istPreview.theme,
+            timezone: 'Asia/Kolkata'
+          }
+        },
+        user.themeMode === 'auto'
+          ? 'Automatic IST theme mode enabled. Theme will recalculate automatically on your next login.'
+          : `Theme preference saved as ${user.themePreference} (manual mode).`
+      )
+    );
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @route   PATCH /api/users/security-contact
+ * @desc    Update verified phone fallback setting or preferred OTP channel
+ * @access  Private
+ */
+const updateSecurityContact = async (req, res, next) => {
+  try {
+    const { preferredOtpChannel, phoneNumber } = req.body;
+    const user = await User.findById(req.user._id).populate('channel');
+
+    if (!user) {
+      return next(new ApiError(404, 'User not found.'));
+    }
+
+    if (phoneNumber !== undefined) {
+      const cleaned = String(phoneNumber || '').trim();
+      if (cleaned && !/^\+?[1-9]\d{7,15}$/.test(cleaned)) {
+        return next(new ApiError(400, 'Please enter a valid international phone number (e.g. +919876543210).'));
+      }
+      if (cleaned !== user.phoneNumber) {
+        user.phoneNumber = cleaned;
+        // Never blindly mark an unverified user-supplied mobile number as verified
+        user.isPhoneVerified = false;
+      }
+    }
+
+    if (preferredOtpChannel !== undefined) {
+      if (!['email', 'sms'].includes(preferredOtpChannel)) {
+        return next(new ApiError(400, 'preferredOtpChannel must be email or sms.'));
+      }
+      if (preferredOtpChannel === 'sms' && (!user.phoneNumber || !user.isPhoneVerified)) {
+        return next(new ApiError(400, 'Verify a mobile number before setting SMS as your primary OTP method.'));
+      }
+      user.preferredOtpChannel = preferredOtpChannel;
+    }
+
+    await user.save();
+
+    return res.status(200).json(
+      ApiResponse.success({ user }, 'Security contact preferences updated.')
+    );
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getProfile,
   updateProfile,
   changePassword,
-  updateAvatar
+  updateAvatar,
+  updateThemePreference,
+  updateSecurityContact
 };

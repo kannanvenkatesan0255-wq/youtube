@@ -4,9 +4,15 @@
  * Likes/Dislikes, Replies, Sorting, Time-Limited Edit/Delete, and Reporting.
  */
 import React, { useState, useEffect, useCallback } from 'react';
-import { X, MessageSquare, Loader2, ArrowUpDown } from 'lucide-react';
+import { X, MessageSquare, Loader2, ArrowUpDown, Languages } from 'lucide-react';
+import { useAuth } from '../../hooks/useAuth';
 import commentService from '../../services/commentService';
 import socketService from '../../services/socketService';
+import {
+  DEFAULT_SUPPORTED_LANGUAGES,
+  loadGuestPreferredLanguage,
+  saveGuestPreferredLanguage
+} from '../../utils/languagePreferences';
 import CommentInput from '../comments/CommentInput';
 import CommentItem from '../comments/CommentItem';
 
@@ -23,6 +29,7 @@ export const ShortsCommentsDrawer = ({
   shortId,
   commentsCount = 0
 }) => {
+  const { user, isAuthenticated, updateProfile } = useAuth();
   const [comments, setComments] = useState([]);
   const [totalCount, setTotalCount] = useState(commentsCount);
   const [sort, setSort] = useState('most_relevant');
@@ -31,8 +38,26 @@ export const ShortsCommentsDrawer = ({
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState(null);
-  const [supportedLanguages, setSupportedLanguages] = useState([]);
+  const [supportedLanguages, setSupportedLanguages] = useState(DEFAULT_SUPPORTED_LANGUAGES);
   const [defaultLanguage, setDefaultLanguage] = useState('en');
+  const [preferredLanguage, setPreferredLanguage] = useState(() =>
+    (user?.preferredLanguage || loadGuestPreferredLanguage(DEFAULT_SUPPORTED_LANGUAGES) || 'en').toLowerCase()
+  );
+
+  useEffect(() => {
+    if (isAuthenticated && user?.preferredLanguage) {
+      setPreferredLanguage(user.preferredLanguage.toLowerCase());
+    }
+  }, [isAuthenticated, user?.preferredLanguage]);
+
+  const handleChangeLanguage = async (nextLang) => {
+    const normalized = String(nextLang || 'en').toLowerCase();
+    setPreferredLanguage(normalized);
+    saveGuestPreferredLanguage(normalized);
+    if (isAuthenticated && updateProfile) {
+      await updateProfile({ preferredLanguage: normalized }).catch(() => {});
+    }
+  };
 
   useEffect(() => {
     if (commentsCount !== undefined && commentsCount !== null) {
@@ -186,6 +211,22 @@ export const ShortsCommentsDrawer = ({
           </div>
 
           <div className="flex items-center gap-2">
+            <div className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-neutral-100 dark:bg-neutral-800 text-[11px]">
+              <Languages className="w-3 h-3 text-blue-600 dark:text-blue-400" />
+              <select
+                aria-label="Preferred Short translation language"
+                value={preferredLanguage}
+                onChange={(e) => handleChangeLanguage(e.target.value)}
+                className="bg-transparent text-[11px] font-medium focus:outline-none dark:bg-neutral-800"
+              >
+                {supportedLanguages.map((lang) => (
+                  <option key={lang.code} value={lang.code}>
+                    {lang.code.toUpperCase()}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <div className="flex items-center gap-1 text-xs">
               <ArrowUpDown className="w-3.5 h-3.5 text-neutral-500" />
               <select
@@ -247,6 +288,7 @@ export const ShortsCommentsDrawer = ({
                   comment={comment}
                   contentType="Short"
                   contentId={shortId}
+                  preferredLanguage={preferredLanguage}
                   defaultLanguage={defaultLanguage}
                   supportedLanguages={supportedLanguages}
                   onCommentUpdated={(updated) =>

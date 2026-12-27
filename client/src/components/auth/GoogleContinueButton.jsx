@@ -62,7 +62,11 @@ const GoogleLogoSvg = () => (
   </svg>
 );
 
-export const GoogleContinueButton = ({ onSuccess, label = 'Continue with Google' }) => {
+export const GoogleContinueButton = ({
+  onSuccess,
+  onOtpRequired,
+  label = 'Continue with Google'
+}) => {
   const { loginWithGoogle, clearAuthError } = useAuth();
   const overlayRef = useRef(null);
   const [clientId, setClientId] = useState(
@@ -99,13 +103,15 @@ export const GoogleContinueButton = ({ onSuccess, label = 'Continue with Google'
       const result = await loginWithGoogle(response.credential);
       setIsVerifying(false);
 
-      if (result.success) {
+      if (result.requiresOtp && result.challenge) {
+        onOtpRequired?.(result.challenge);
+      } else if (result.success) {
         onSuccess?.(result);
       } else {
         setLocalError(result.error || 'Google authentication failed.');
       }
     },
-    [loginWithGoogle, clearAuthError, onSuccess]
+    [loginWithGoogle, clearAuthError, onSuccess, onOtpRequired]
   );
 
   // Initialize Google Identity Services when Client ID exists

@@ -96,10 +96,10 @@ const validateResetPassword = (req, res, next) => {
   next();
 };
 
-const { isSupportedLanguage } = require('../services/language.service');
+const { normalizeLanguageCode, isSupportedLanguage } = require('../services/language.service');
 
 const validateUpdateProfile = (req, res, next) => {
-  const { name, username, preferredLanguage, publicLocation, showLocationPublicly, notificationPreferences } = req.body;
+  const { name, username, preferredLanguage, publicLocation, showLocationPublicly, notificationPreferences, autoplayNext } = req.body;
   const errors = [];
 
   if (name !== undefined) {
@@ -132,6 +132,10 @@ const validateUpdateProfile = (req, res, next) => {
     errors.push('showLocationPublicly must be a boolean.');
   }
 
+  if (autoplayNext !== undefined && typeof autoplayNext !== 'boolean') {
+    errors.push('autoplayNext must be a boolean.');
+  }
+
   if (notificationPreferences !== undefined && (typeof notificationPreferences !== 'object' || notificationPreferences === null || Array.isArray(notificationPreferences))) {
     errors.push('notificationPreferences must be an object.');
   }
@@ -142,7 +146,7 @@ const validateUpdateProfile = (req, res, next) => {
 
   if (name) req.body.name = name.trim();
   if (username) req.body.username = username.trim().toLowerCase();
-  if (preferredLanguage) req.body.preferredLanguage = preferredLanguage.trim().toLowerCase();
+  if (preferredLanguage) req.body.preferredLanguage = normalizeLanguageCode(preferredLanguage);
   if (publicLocation !== undefined) req.body.publicLocation = publicLocation.trim();
   next();
 };
@@ -185,6 +189,53 @@ const validateGoogleAuth = (req, res, next) => {
   next();
 };
 
+const validateOtpSend = (req, res, next) => {
+  const { pendingToken, channel } = req.body || {};
+  if (!pendingToken || typeof pendingToken !== 'string' || !pendingToken.trim()) {
+    return next(new ApiError(400, 'Verification session token is required.'));
+  }
+  if (channel !== undefined && !['email', 'sms'].includes(channel)) {
+    return next(new ApiError(400, 'OTP delivery channel must be email or sms.'));
+  }
+  req.body.pendingToken = pendingToken.trim();
+  next();
+};
+
+const validateOtpVerify = (req, res, next) => {
+  const { pendingToken, otp, trustDevice } = req.body || {};
+  if (!pendingToken || typeof pendingToken !== 'string' || !pendingToken.trim()) {
+    return next(new ApiError(400, 'Verification session token is required.'));
+  }
+  const cleanOtp = String(otp || '').trim();
+  if (!/^\d{6}$/.test(cleanOtp)) {
+    return next(new ApiError(400, 'OTP must be a 6-digit numeric code.'));
+  }
+  if (trustDevice !== undefined && typeof trustDevice !== 'boolean') {
+    return next(new ApiError(400, 'trustDevice must be a boolean value.'));
+  }
+  req.body.pendingToken = pendingToken.trim();
+  req.body.otp = cleanOtp;
+  next();
+};
+
+const validateThemeUpdate = (req, res, next) => {
+  const { themeMode, themePreference } = req.body || {};
+  const errors = [];
+  if (themeMode !== undefined && !['auto', 'manual'].includes(themeMode)) {
+    errors.push('themeMode must be either auto or manual.');
+  }
+  if (themePreference !== undefined && !['light', 'dark'].includes(themePreference)) {
+    errors.push('themePreference must be either light or dark.');
+  }
+  if (themeMode === undefined && themePreference === undefined) {
+    errors.push('Provide themeMode or themePreference to update.');
+  }
+  if (errors.length > 0) {
+    return next(new ApiError(400, 'Validation failed', errors));
+  }
+  next();
+};
+
 module.exports = {
   validateRegister,
   validateLogin,
@@ -192,5 +243,8 @@ module.exports = {
   validateResetPassword,
   validateUpdateProfile,
   validateChangePassword,
-  validateGoogleAuth
+  validateGoogleAuth,
+  validateOtpSend,
+  validateOtpVerify,
+  validateThemeUpdate
 };

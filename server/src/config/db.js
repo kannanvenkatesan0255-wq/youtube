@@ -22,8 +22,10 @@ const connectDB = async () => {
 
   try {
     const connectionOptions = {
-      autoIndex: config.nodeEnv === 'development',
-      serverSelectionTimeoutMS: 5000,
+      autoIndex: config.nodeEnv !== 'production',
+      maxPoolSize: config.isProduction ? 20 : 10,
+      minPoolSize: config.isProduction ? 2 : 0,
+      serverSelectionTimeoutMS: config.isProduction ? 10000 : 5000,
       socketTimeoutMS: 45000,
     };
 

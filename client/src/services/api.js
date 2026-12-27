@@ -13,6 +13,30 @@ const api = axios.create({
   }
 });
 
+const getPersistentDeviceId = () => {
+  try {
+    const key = 'vidtube_device_id';
+    let id = localStorage.getItem(key);
+    if (!id) {
+      id = typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `dev-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      localStorage.setItem(key, id);
+    }
+    return id;
+  } catch {
+    return '';
+  }
+};
+
+api.interceptors.request.use((config) => {
+  const deviceId = getPersistentDeviceId();
+  if (deviceId) {
+    config.headers['X-Device-Id'] = deviceId;
+  }
+  return config;
+});
+
 // Flag to avoid infinite loops on 401 refresh
 let isRefreshing = false;
 let failedQueue = [];
@@ -40,6 +64,8 @@ api.interceptors.response.use(
       !originalRequest._retry &&
       !originalRequest.url?.includes('/auth/login') &&
       !originalRequest.url?.includes('/auth/register') &&
+      !originalRequest.url?.includes('/auth/google') &&
+      !originalRequest.url?.includes('/auth/otp') &&
       !originalRequest.url?.includes('/auth/refresh')
     ) {
       if (isRefreshing) {
@@ -73,7 +99,8 @@ api.interceptors.response.use(
       message: error.response?.data?.message || error.message || 'Network request failed',
       statusCode: error.response?.status || 500,
       errors: error.response?.data?.errors || [],
-      data: error.response?.data || null
+      data: error.response?.data || null,
+      response: error.response
     };
 
     return Promise.reject(customError);

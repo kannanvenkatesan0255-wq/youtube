@@ -7,18 +7,22 @@ const { config } = require('../config/env');
 const { logger } = require('../utils/logger');
 
 const errorHandler = (err, req, res, next) => {
+  const isExplicitApiError = err instanceof ApiError;
   let error = err;
 
   // Convert generic Error to ApiError if necessary
-  if (!(error instanceof ApiError)) {
+  if (!isExplicitApiError) {
     const statusCode = error.statusCode || (error.name === 'ValidationError' ? 400 : 500);
-    const message = error.message || 'Internal Server Error';
+    const message =
+      config.isProduction && statusCode >= 500
+        ? 'Internal Server Error'
+        : error.message || 'Internal Server Error';
     error = new ApiError(statusCode, message, error.errors || [], err.stack);
   }
 
   // Log error in development or 500s
   if (config.nodeEnv === 'development' || error.statusCode >= 500) {
-    logger.error(`[${req.method}] ${req.originalUrl} - ${error.statusCode} ${error.message}`);
+    logger.error(`[${req.method}] ${req.originalUrl} - ${error.statusCode} ${err?.message || error.message}`);
   }
 
   const response = {

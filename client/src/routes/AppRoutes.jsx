@@ -17,6 +17,7 @@ const RegisterPage = lazy(() => import('../pages/auth/RegisterPage'));
 const ForgotPasswordPage = lazy(() => import('../pages/auth/ForgotPasswordPage'));
 const ResetPasswordPage = lazy(() => import('../pages/auth/ResetPasswordPage'));
 const ProfilePage = lazy(() => import('../pages/account/ProfilePage'));
+const SecurityPage = lazy(() => import('../pages/account/SecurityPage'));
 const VideoUploadPage = lazy(() => import('../pages/studio/VideoUploadPage'));
 const MyVideosPage = lazy(() => import('../pages/studio/MyVideosPage'));
 const WatchPage = lazy(() => import('../pages/WatchPage'));
@@ -30,6 +31,7 @@ const WatchLaterPage = lazy(() => import('../pages/WatchLaterPage'));
 const WatchHistoryPage = lazy(() => import('../pages/WatchHistoryPage'));
 const ChannelPage = lazy(() => import('../pages/ChannelPage'));
 const PlaceholderPage = lazy(() => import('../pages/PlaceholderPage'));
+const SupportPage = lazy(() => import('../pages/SupportPage'));
 const NotFoundPage = lazy(() => import('../pages/NotFoundPage'));
 
 // Lazy-loaded Creator Studio Dedicated Pages
@@ -61,6 +63,8 @@ const PlansPage = lazy(() => import('../pages/PlansPage'));
 const SubscriptionDashboardPage = lazy(() => import('../pages/SubscriptionDashboardPage'));
 const DownloadsPage = lazy(() => import('../pages/DownloadsPage'));
 const CoursesPage = lazy(() => import('../pages/CoursesPage'));
+const MeetingHomePage = lazy(() => import('../pages/meetings/MeetingHomePage'));
+const JoinMeetingPage = lazy(() => import('../pages/meetings/JoinMeetingPage'));
 
 const PageFallback = () => (
   <div className="min-h-[50vh] flex flex-col items-center justify-center">
@@ -190,6 +194,14 @@ export const AppRoutes = () => {
               </ProtectedRoute>
             }
           />
+          <Route
+            path="/security"
+            element={
+              <ProtectedRoute>
+                <SecurityPage />
+              </ProtectedRoute>
+            }
+          />
 
           {/* Video Upload Route */}
           <Route
@@ -245,9 +257,44 @@ export const AppRoutes = () => {
               </ProtectedRoute>
             }
           />
+          <Route
+            path="/meetings"
+            element={
+              <ProtectedRoute>
+                <MeetingHomePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/meetings/join/:meetingCode"
+            element={
+              <ProtectedRoute>
+                <JoinMeetingPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/meet/:meetingCode"
+            element={
+              <ProtectedRoute>
+                <JoinMeetingPage />
+              </ProtectedRoute>
+            }
+          />
 
-          <Route path="/you" element={<PlaceholderPage title="Your Channel & Profile" phase={4} />} />
-          <Route path="/explore/:category" element={<PlaceholderPage title="Explore Section" phase={8} />} />
+          <Route
+            path="/you"
+            element={
+              <ProtectedRoute>
+                <ProfilePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="/explore/:category" element={<HomePage />} />
+          <Route path="/playlist" element={<PlaylistsPage />} />
+          <Route path="/report" element={<SupportPage section="report" />} />
+          <Route path="/help" element={<SupportPage section="help" />} />
+          <Route path="/feedback" element={<SupportPage section="feedback" />} />
 
           {/* Fallback 404 */}
           <Route path="*" element={<NotFoundPage />} />

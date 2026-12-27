@@ -39,7 +39,7 @@ export const CategoryChips = ({
   };
 
   return (
-    <div className="relative sticky top-14 z-30 bg-white/95 dark:bg-[#0f0f0f]/95 backdrop-blur-md border-b border-transparent dark:border-neutral-900 py-3 select-none">
+    <div className="sticky top-14 z-30 bg-white/95 dark:bg-[#0f0f0f]/95 backdrop-blur-md border-b border-transparent dark:border-neutral-900 py-3 select-none">
       {/* Left Arrow Button with Fade Gradient */}
       {showLeftArrow && (
         <div className="absolute left-0 top-0 bottom-0 z-10 flex items-center pr-6 bg-gradient-to-r from-white via-white/90 to-transparent dark:from-[#0f0f0f] dark:via-[#0f0f0f]/90 dark:to-transparent">

@@ -3,7 +3,7 @@
  * Matches YouTube's mobile app bottom bar
  */
 import React from 'react';
-import { NavLink } from 'react-router-dom';
+import { Link, NavLink } from 'react-router-dom';
 import { Home, Film, PlusCircle, Tv, User } from 'lucide-react';
 
 export const MobileNav = () => {
@@ -37,13 +37,14 @@ export const MobileNav = () => {
         <span>Shorts</span>
       </NavLink>
 
-      <button
-        type="button"
-        className="flex items-center justify-center p-1 text-[#0f0f0f] dark:text-[#f1f1f1]"
+      <Link
+        to="/upload"
+        className="flex items-center justify-center p-1 text-[#0f0f0f] dark:text-[#f1f1f1] hover:opacity-80 transition"
         title="Create"
+        aria-label="Create video"
       >
         <PlusCircle className="w-8 h-8 stroke-[1.5]" />
-      </button>
+      </Link>
 
       <NavLink
         to="/subscriptions"

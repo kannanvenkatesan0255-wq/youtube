@@ -6,6 +6,7 @@ const { Router } = require('express');
 const healthRoutes = require('./health.routes');
 const authRoutes = require('./auth.routes');
 const userRoutes = require('./user.routes');
+const securityRoutes = require('./security.routes');
 const videoRoutes = require('./video.routes');
 const shortRoutes = require('./short.routes');
 const engagementRoutes = require('./engagement.routes');
@@ -25,6 +26,7 @@ const membershipRoutes = require('./membership.routes');
 const downloadRoutes = require('./download.routes');
 const webhookRoutes = require('./webhook.routes');
 const courseRoutes = require('./course.routes');
+const meetingRoutes = require('./meeting.routes');
 const { getActiveAnnouncement } = require('../controllers/admin.controller');
 
 const router = Router();
@@ -35,6 +37,7 @@ router.use('/health', healthRoutes);
 // Mount active Phase 2 Authentication & User Account routes
 router.use('/auth', authRoutes);
 router.use('/users', userRoutes);
+router.use('/security', securityRoutes);
 
 // Mount active Phase 3 Video Upload, Storage & Management Engine routes
 router.use('/videos', videoRoutes);
@@ -72,6 +75,7 @@ router.use('/billing', membershipRoutes);
 router.use('/downloads', downloadRoutes);
 router.use('/webhooks', webhookRoutes);
 router.use('/courses', courseRoutes);
+router.use('/meetings', meetingRoutes);
 
 /**
  * Architectural Module Placeholders for Subsequent Phases

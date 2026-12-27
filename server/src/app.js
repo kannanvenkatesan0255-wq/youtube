@@ -16,6 +16,9 @@ const { errorHandler } = require('./middleware/errorHandler');
 
 const app = express();
 
+// Trust configured reverse proxy hops cleanly for accurate client req.ip
+app.set('trust proxy', config.security.trustProxy);
+
 // Security headers
 app.use(
   helmet({
@@ -38,21 +41,39 @@ app.use(
 );
 
 // CORS configuration with credentials support for HttpOnly cookies
-const allowedOrigins = [
-  config.clientUrl,
+const devAllowedOrigins = [
   'http://localhost:5173',
+  'http://localhost:5174',
   'http://localhost:3000',
-  'http://127.0.0.1:5173'
+  'http://127.0.0.1:5173',
+  'http://127.0.0.1:5174'
 ];
+
+const allowedOrigins = Array.from(
+  new Set([
+    ...(config.allowedOrigins || []),
+    ...(config.isProduction ? [] : devAllowedOrigins)
+  ])
+);
 
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (like mobile apps, curl, postman)
-      if (!origin || allowedOrigins.includes(origin)) {
+      // Allow non-browser / server-to-server requests (curl, Render health checks, webhooks)
+      if (!origin) {
         return callback(null, true);
       }
-      return callback(null, true); // Permissive in development
+
+      const normalized = origin.trim().replace(/\/+$/, '');
+      if (allowedOrigins.includes(normalized)) {
+        return callback(null, true);
+      }
+
+      if (!config.isProduction) {
+        return callback(null, true);
+      }
+
+      return callback(new Error(`CORS policy: Origin ${origin} is not allowed.`));
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],

@@ -94,6 +94,34 @@ export const authService = {
   },
 
   /**
+   * Send or resend verification OTP for a pending login challenge
+   */
+  sendOtp: (pendingToken, channel = 'email', isResend = true) => {
+    return api.post('/auth/otp/send', { pendingToken, channel, isResend });
+  },
+
+  /**
+   * Verify login OTP and establish trusted session
+   */
+  verifyOtp: (pendingToken, otp, trustDevice = true) => {
+    return api.post('/auth/otp/verify', { pendingToken, otp, trustDevice });
+  },
+
+  /**
+   * Update smart IST / manual theme preference
+   */
+  updateTheme: (payload) => {
+    return api.patch('/users/theme', payload);
+  },
+
+  /**
+   * Update security contact / preferred OTP delivery channel
+   */
+  updateSecurityContact: (payload) => {
+    return api.patch('/users/security-contact', payload);
+  },
+
+  /**
    * Update profile avatar URL
    */
   updateAvatar: (avatarUrl) => {

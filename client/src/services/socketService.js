@@ -7,12 +7,13 @@ import { io } from 'socket.io-client';
 let socket = null;
 
 const getSocketUrl = () => {
-  return (
-    import.meta.env.VITE_SOCKET_URL ||
-    (import.meta.env.VITE_API_URL ? import.meta.env.VITE_API_URL.replace(/\/api$/, '') : null) ||
-    (import.meta.env.VITE_API_BASE_URL ? import.meta.env.VITE_API_BASE_URL.replace(/\/api$/, '') : null) ||
-    'http://localhost:5000'
-  );
+  const explicit = import.meta.env.VITE_SOCKET_URL;
+  if (explicit) return explicit.replace(/\/+$/, '');
+
+  const apiBase = import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL;
+  if (apiBase) return apiBase.replace(/\/api\/?$/, '');
+
+  return import.meta.env.PROD ? window.location.origin : 'http://localhost:5000';
 };
 
 export const socketService = {
@@ -48,6 +49,11 @@ export const socketService = {
       socket.disconnect();
       socket = null;
     }
+  },
+
+  reconnect: (token = null) => {
+    socketService.disconnect();
+    return socketService.connect(token);
   },
 
   getSocket: () => socket,
@@ -129,6 +135,23 @@ export const socketService = {
     const s = socketService.connect();
     s?.on('comment_moderated', cb);
     return () => s?.off('comment_moderated', cb);
+  },
+
+  // Real-Time WebRTC Meeting Signaling Helpers
+  emitWithAck: (event, payload) =>
+    new Promise((resolve) => {
+      const s = socketService.connect();
+      if (!s) {
+        resolve({ ok: false, error: 'Socket unavailable' });
+        return;
+      }
+      s.emit(event, payload, (res) => resolve(res || { ok: true }));
+    }),
+
+  onEvent: (event, cb) => {
+    const s = socketService.connect();
+    s?.on(event, cb);
+    return () => s?.off(event, cb);
   }
 };
 

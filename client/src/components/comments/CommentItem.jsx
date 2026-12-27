@@ -32,13 +32,18 @@ import ReportCommentModal from './ReportCommentModal';
 import commentService from '../../services/commentService';
 import { useAuth } from '../../context/AuthContext';
 import { formatTimeAgo, formatExactDateTime, formatViews } from '../../utils/formatters';
+import {
+  DEFAULT_SUPPORTED_LANGUAGES,
+  getLanguageMeta
+} from '../../utils/languagePreferences';
 
 export const CommentItem = ({
   comment,
   contentType = 'Video',
   contentId,
+  preferredLanguage,
   defaultLanguage = 'en',
-  supportedLanguages = [],
+  supportedLanguages = DEFAULT_SUPPORTED_LANGUAGES,
   onCommentUpdated,
   onCommentDeleted,
   onUpdate,
@@ -48,6 +53,7 @@ export const CommentItem = ({
   const { user, isAuthenticated } = useAuth();
   const handleUpdateCallback = onCommentUpdated || onUpdate;
   const handleDeleteCallback = onCommentDeleted || onDelete;
+  const langList = supportedLanguages?.length ? supportedLanguages : DEFAULT_SUPPORTED_LANGUAGES;
 
   const [isEditing, setIsEditing] = useState(false);
   const [editConflictComment, setEditConflictComment] = useState(null);
@@ -62,7 +68,8 @@ export const CommentItem = ({
   const [showMenu, setShowMenu] = useState(false);
 
   // Translation State (Never mutates original comment text)
-  const preferredLang = (user?.preferredLanguage || defaultLanguage || 'en').toLowerCase();
+  const preferredLang = (preferredLanguage || user?.preferredLanguage || defaultLanguage || 'en').toLowerCase();
+  const translationCacheRef = React.useRef({});
   const [translationState, setTranslationState] = useState({
     translatedText: null,
     sourceLanguage: comment.detectedLanguage || 'en',
@@ -85,7 +92,7 @@ export const CommentItem = ({
   const [likesCount, setLikesCount] = useState(comment.likesCount || 0);
   const [dislikesCount, setDislikesCount] = useState(comment.dislikesCount || 0);
 
-  // Keep synced with incoming real-time/prop updates
+  // Keep synced with incoming real-time/prop updates & clear stale translations if comment text changed
   useEffect(() => {
     setUserReaction(comment.userReaction || null);
     setLikesCount(comment.likesCount || 0);
@@ -93,7 +100,7 @@ export const CommentItem = ({
     if (!isEditing) {
       setEditDraftText(comment.content || '');
     }
-    // Clear cached translation view if comment text itself changed
+    translationCacheRef.current = {};
     setTranslationState((prev) => ({
       ...prev,
       translatedText: null,
@@ -102,8 +109,32 @@ export const CommentItem = ({
     }));
   }, [comment.content, comment.likesCount, comment.dislikesCount, comment.userReaction, comment.version, isEditing]);
 
+  // Reset or swap displayed translation whenever user changes global preferred language
   useEffect(() => {
     setSelectedTranslateTarget(preferredLang);
+    setTranslationState((prev) => {
+      const cached = translationCacheRef.current[preferredLang];
+      if (cached) {
+        return {
+          ...prev,
+          translatedText: cached.translatedText,
+          sourceLanguage: cached.sourceLanguage,
+          targetLanguage: preferredLang,
+          provider: cached.provider,
+          error: ''
+        };
+      }
+      if (prev.targetLanguage !== preferredLang) {
+        return {
+          ...prev,
+          translatedText: null,
+          targetLanguage: preferredLang,
+          showingTranslated: false,
+          error: ''
+        };
+      }
+      return prev;
+    });
   }, [preferredLang]);
 
   const isDeleted = Boolean(comment.isDeleted);
@@ -227,13 +258,18 @@ export const CommentItem = ({
   };
 
   // Translate / Toggle Original
-  const handleTranslate = async (overrideTarget = null) => {
+  const handleTranslate = async (overrideTarget = null, forceTranslate = false) => {
     const targetLang = (overrideTarget || selectedTranslateTarget || preferredLang || 'en').toLowerCase();
+    const cachedForLang = translationCacheRef.current[targetLang];
 
-    if (translationState.translatedText && translationState.targetLanguage === targetLang && !overrideTarget) {
+    if (cachedForLang && !forceTranslate) {
       setTranslationState((prev) => ({
         ...prev,
-        showingTranslated: !prev.showingTranslated,
+        translatedText: cachedForLang.translatedText,
+        sourceLanguage: cachedForLang.sourceLanguage,
+        targetLanguage: targetLang,
+        provider: cachedForLang.provider,
+        showingTranslated: prev.targetLanguage === targetLang ? !prev.showingTranslated : true,
         error: ''
       }));
       return;
@@ -246,15 +282,28 @@ export const CommentItem = ({
     }));
 
     try {
-      const res = await commentService.translateComment(comment._id, targetLang);
+      const shouldForce =
+        forceTranslate ||
+        Boolean(comment.isUncertainLanguage || comment.isMixedLanguage || comment.isThanglish);
+      const res = await commentService.translateComment(comment._id, targetLang, {
+        force: shouldForce
+      });
       const tData = res?.data || res;
 
       if (tData?.translatedText !== undefined) {
-        setTranslationState({
+        const entry = {
           translatedText: tData.translatedText,
           sourceLanguage: tData.sourceLanguage || comment.detectedLanguage || 'en',
           targetLanguage: tData.targetLanguage || targetLang,
           provider: tData.provider || 'provider',
+          sameLanguage: Boolean(tData.sameLanguage)
+        };
+        translationCacheRef.current = {
+          ...translationCacheRef.current,
+          [targetLang]: entry
+        };
+        setTranslationState({
+          ...entry,
           showingTranslated: true,
           loading: false,
           error: ''
@@ -263,15 +312,19 @@ export const CommentItem = ({
         throw new Error('Invalid translation response');
       }
     } catch (err) {
-      const msg =
-        err.response?.data?.message ||
-        err.message ||
-        'Translation service is currently unavailable.';
+      const status = err.response?.status;
+      const rawMsg = err.response?.data?.message || err.message || '';
+      const friendlyMsg =
+        status === 503
+          ? 'Translation is currently unavailable. Please try again later.'
+          : status === 429
+            ? 'Too many translation requests. Please wait a moment.'
+            : rawMsg || 'Unable to translate this comment right now.';
       setTranslationState((prev) => ({
         ...prev,
         loading: false,
         showingTranslated: false,
-        error: msg
+        error: friendlyMsg
       }));
     }
   };
@@ -372,10 +425,14 @@ export const CommentItem = ({
     }
   };
 
-  const detectedLangUpper = (comment.detectedLanguage || 'en').toUpperCase();
-  const activeText = translationState.showingTranslated
-    ? translationState.translatedText
-    : comment.content;
+  const detectedLangCode = (comment.detectedLanguage || 'en').toLowerCase();
+  const detectedLangUpper = detectedLangCode.toUpperCase();
+  const targetLangMeta = getLanguageMeta(selectedTranslateTarget, langList);
+  const sourceLangMeta = getLanguageMeta(translationState.sourceLanguage || detectedLangCode, langList);
+  const canAutoOfferTranslate =
+    comment.hasTranslatableText !== false &&
+    (detectedLangCode !== selectedTranslateTarget ||
+      Boolean(comment.isUncertainLanguage || comment.isMixedLanguage || comment.isThanglish));
 
   return (
     <div
@@ -521,6 +578,20 @@ export const CommentItem = ({
                     </button>
                   )}
 
+                  {!isTombstone && comment.hasTranslatableText !== false && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMenu(false);
+                        handleTranslate(selectedTranslateTarget, true);
+                      }}
+                      className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-neutral-100 dark:hover:bg-neutral-700/60 text-left"
+                    >
+                      <Languages className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                      Translate to {targetLangMeta.name}
+                    </button>
+                  )}
+
                   {isAuthenticated && !isTombstone && (
                     <button
                       type="button"
@@ -562,26 +633,37 @@ export const CommentItem = ({
           </p>
         ) : (
           <div className="mt-1">
-            <p className="text-[#0f0f0f] dark:text-[#e5e5e5] leading-relaxed text-xs sm:text-sm">
-              <MentionText text={activeText} mentions={comment.mentions} />
+            {/* Original comment always remains visible */}
+            <p className="text-[#0f0f0f] dark:text-[#e5e5e5] leading-relaxed text-xs sm:text-sm whitespace-pre-wrap break-words">
+              <MentionText text={comment.content} mentions={comment.mentions} />
             </p>
 
-            {/* Translation Attribution & See Original Toggle */}
-            {translationState.showingTranslated && (
-              <div className="mt-1 flex items-center gap-2 text-[11px] text-blue-600 dark:text-blue-400">
-                <span>
-                  Translated to {translationState.targetLanguage.toUpperCase()}
-                </span>
-                <span>&bull;</span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setTranslationState((prev) => ({ ...prev, showingTranslated: false }))
-                  }
-                  className="font-semibold hover:underline inline-flex items-center gap-1"
-                >
-                  <RotateCcw className="w-3 h-3" /> See original
-                </button>
+            {/* Translated comment displayed cleanly below original */}
+            {translationState.showingTranslated && translationState.translatedText && (
+              <div className="mt-2 rounded-xl bg-blue-50/70 dark:bg-blue-950/25 border border-blue-200/70 dark:border-blue-900/40 px-3 py-2">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-blue-700 dark:text-blue-300 mb-1">
+                  <span className="font-medium">
+                    Translated to {targetLangMeta.name} ({targetLangMeta.nativeName})
+                    {translationState.sourceLanguage &&
+                      translationState.sourceLanguage !== 'und' &&
+                      translationState.sourceLanguage !== 'auto' &&
+                      translationState.sourceLanguage !== translationState.targetLanguage && (
+                        <> &bull; from {sourceLangMeta.name}</>
+                      )}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTranslationState((prev) => ({ ...prev, showingTranslated: false }))
+                    }
+                    className="font-semibold hover:underline inline-flex items-center gap-1 shrink-0"
+                  >
+                    <RotateCcw className="w-3 h-3" /> Show Original
+                  </button>
+                </div>
+                <p className="text-[#0f0f0f] dark:text-[#f1f1f1] leading-relaxed text-xs sm:text-sm whitespace-pre-wrap break-words">
+                  <MentionText text={translationState.translatedText} mentions={comment.mentions} />
+                </p>
               </div>
             )}
 
@@ -594,7 +676,7 @@ export const CommentItem = ({
                 </span>
                 <button
                   type="button"
-                  onClick={() => handleTranslate(selectedTranslateTarget)}
+                  onClick={() => handleTranslate(selectedTranslateTarget, true)}
                   className="font-semibold underline shrink-0"
                 >
                   Retry
@@ -633,13 +715,18 @@ export const CommentItem = ({
               {dislikesCount > 0 && <span className="text-[11px]">{formatViews(dislikesCount)}</span>}
             </button>
 
-            {/* Visible Translate Button + Language Switcher */}
-            <div className="inline-flex items-center gap-1">
+            {/* Unobtrusive Translate / Show Original Action */}
+            {(canAutoOfferTranslate || translationState.showingTranslated) && (
               <button
                 type="button"
                 onClick={() => handleTranslate()}
                 disabled={translationState.loading}
-                aria-label="Translate comment"
+                aria-expanded={translationState.showingTranslated}
+                aria-label={
+                  translationState.showingTranslated
+                    ? 'Show original comment'
+                    : `Translate comment to ${targetLangMeta.name}`
+                }
                 className="inline-flex items-center gap-1 px-2 py-1 rounded-full hover:bg-neutral-100 dark:hover:bg-neutral-800 text-[11px] font-medium transition disabled:opacity-50"
               >
                 {translationState.loading ? (
@@ -648,31 +735,14 @@ export const CommentItem = ({
                   <Languages className="w-3.5 h-3.5" />
                 )}
                 <span>
-                  {translationState.showingTranslated
-                    ? 'See original'
-                    : `Translate to ${selectedTranslateTarget.toUpperCase()}`}
+                  {translationState.loading
+                    ? 'Translating...'
+                    : translationState.showingTranslated
+                      ? 'Show Original'
+                      : `Translate to ${targetLangMeta.name}`}
                 </span>
               </button>
-
-              {supportedLanguages.length > 0 && (
-                <select
-                  aria-label="Target translation language"
-                  value={selectedTranslateTarget}
-                  onChange={(e) => {
-                    const nextLang = e.target.value;
-                    setSelectedTranslateTarget(nextLang);
-                    handleTranslate(nextLang);
-                  }}
-                  className="text-[10px] bg-transparent border border-neutral-200 dark:border-neutral-700 rounded-md px-1 py-0.5 text-neutral-600 dark:text-neutral-300 focus:outline-none"
-                >
-                  {supportedLanguages.map((lang) => (
-                    <option key={lang.code} value={lang.code} className="dark:bg-neutral-900">
-                      {lang.code.toUpperCase()} - {lang.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
+            )}
 
             {/* Reply Button (Disabled cleanly if parent deleted/removed; only shown on top-level) */}
             {!isReply && (
@@ -739,8 +809,9 @@ export const CommentItem = ({
                         comment={reply}
                         contentType={contentType}
                         contentId={contentId}
+                        preferredLanguage={preferredLang}
                         defaultLanguage={defaultLanguage}
-                        supportedLanguages={supportedLanguages}
+                        supportedLanguages={langList}
                         isReply={true}
                         onCommentUpdated={(updated) => {
                           setReplies((prev) => prev.map((r) => (r._id === updated._id ? updated : r)));

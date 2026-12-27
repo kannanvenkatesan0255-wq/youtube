@@ -7,10 +7,47 @@ const Video = require('../models/Video');
 const Short = require('../models/Short');
 const { recordEvent } = require('./analytics.service');
 const { ApiError } = require('../utils/apiError');
+const { config } = require('../config/env');
 const { VIDEO_VISIBILITY } = require('../constants/appConstants');
 
 const escapeRegex = (str) => {
   return str.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
+};
+
+/**
+ * Evaluate completion status cleanly with configurable threshold & anti-seek-cheat guard
+ */
+const evaluateCompletionState = ({
+  watchedSeconds = 0,
+  duration = 0,
+  cumulativeWatchedSeconds,
+  seekedToEnd = false,
+  explicitCompleted = false,
+  existingHistory = null
+}) => {
+  if (existingHistory?.completed) {
+    return true;
+  }
+  if (seekedToEnd === true) {
+    return false;
+  }
+  const thresholdRatio = (config.playback?.completionThresholdPercent || 90) / 100;
+  const ratioReached = duration > 0 && watchedSeconds > 0 && watchedSeconds / duration >= thresholdRatio;
+  if (!explicitCompleted && !ratioReached) {
+    return false;
+  }
+  // If client tracks real cumulative playback seconds, block pure jump-to-end cheats
+  if (
+    typeof cumulativeWatchedSeconds === 'number' &&
+    duration > 20 &&
+    !explicitCompleted
+  ) {
+    const minimumWatch = Math.min(duration * 0.45, Math.max(10, duration * thresholdRatio * 0.5));
+    if (cumulativeWatchedSeconds < minimumWatch) {
+      return false;
+    }
+  }
+  return Boolean(explicitCompleted || ratioReached);
 };
 
 /**
@@ -22,27 +59,78 @@ const trackProgress = async ({
   contentType = 'Video',
   watchedSeconds = 0,
   duration = 0,
-  completed = false
+  completed = false,
+  cumulativeWatchedSeconds,
+  seekedToEnd = false,
+  isRestart = false
 }) => {
-  const isCompleted =
-    completed === true ||
-    (duration > 0 && watchedSeconds > 0 && watchedSeconds / duration >= 0.9);
-
   const query = { user: userId };
-  const updateData = {
-    contentType,
-    watchedSeconds: Math.max(0, watchedSeconds),
-    duration: Math.max(0, duration),
-    completed: isCompleted,
-    lastWatchedAt: new Date()
-  };
-
   if (contentType === 'Short') {
     query.short = targetId;
-    updateData.short = targetId;
   } else {
     query.video = targetId;
+  }
+
+  const existingHistory = await WatchHistory.findOne(query).lean();
+  const minValidWatchSeconds = config.playback?.minValidWatchSeconds || 3;
+
+  // Ignore noisy tiny sessions (<3s) when no prior history exists
+  if (!existingHistory && watchedSeconds < minValidWatchSeconds && !completed && !isRestart) {
+    return {
+      user: userId,
+      contentType,
+      ...(contentType === 'Short' ? { short: targetId } : { video: targetId }),
+      watchedSeconds: 0,
+      duration: Math.max(0, duration),
+      completed: false,
+      ignoredShortSession: true
+    };
+  }
+
+  const isCompleted = evaluateCompletionState({
+    watchedSeconds,
+    duration,
+    cumulativeWatchedSeconds,
+    seekedToEnd,
+    explicitCompleted: completed === true,
+    existingHistory
+  });
+
+  // Never overwrite a completed video's meaningful position with a tiny/0s session
+  const safeWatchedSeconds =
+    existingHistory?.completed && !isRestart && watchedSeconds < 5
+      ? existingHistory.watchedSeconds
+      : Math.max(0, watchedSeconds);
+
+  const highestCumulative = Math.max(
+    existingHistory?.cumulativeWatchedSeconds || 0,
+    typeof cumulativeWatchedSeconds === 'number' ? cumulativeWatchedSeconds : safeWatchedSeconds
+  );
+
+  const now = new Date();
+  const updateData = {
+    contentType,
+    watchedSeconds: safeWatchedSeconds,
+    maxWatchedSeconds: Math.max(existingHistory?.maxWatchedSeconds || 0, safeWatchedSeconds),
+    cumulativeWatchedSeconds: highestCumulative,
+    duration: Math.max(0, duration, existingHistory?.duration || 0),
+    completed: isCompleted,
+    lastWatchedAt: now
+  };
+
+  if (isCompleted && !existingHistory?.completedAt) {
+    updateData.completedAt = now;
+  }
+
+  if (contentType === 'Short') {
+    updateData.short = targetId;
+  } else {
     updateData.video = targetId;
+  }
+
+  const shouldRecordCompletionEvent = isCompleted && !existingHistory?.completionEventRecorded;
+  if (shouldRecordCompletionEvent) {
+    updateData.completionEventRecorded = true;
   }
 
   const record = await WatchHistory.findOneAndUpdate(
@@ -51,7 +139,7 @@ const trackProgress = async ({
     { upsert: true, new: true, setDefaultsOnInsert: true }
   );
 
-  // Asynchronously record watch_time and completion analytics
+  // Asynchronously record watch_time and deduplicated completion analytics
   (async () => {
     try {
       let targetChannel = null;
@@ -64,17 +152,17 @@ const trackProgress = async ({
       }
 
       if (targetChannel) {
-        if (watchedSeconds > 0) {
+        if (safeWatchedSeconds > 0) {
           recordEvent({
             channelId: targetChannel,
             contentType,
             contentId: targetId,
             eventType: 'watch_time',
-            value: watchedSeconds,
+            value: safeWatchedSeconds,
             viewer: userId
           });
         }
-        if (isCompleted) {
+        if (shouldRecordCompletionEvent) {
           recordEvent({
             channelId: targetChannel,
             contentType,
@@ -200,6 +288,7 @@ const clearAllHistory = async (userId) => {
 };
 
 module.exports = {
+  evaluateCompletionState,
   trackProgress,
   getHistory,
   getContinueWatching,

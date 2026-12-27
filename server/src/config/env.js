@@ -8,17 +8,37 @@ const path = require('path');
 // Load environment variables from .env file
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
+const normalizeOrigin = (url = '') => String(url || '').trim().replace(/\/+$/, '');
+
+const parseOriginsList = (raw = '') =>
+  String(raw || '')
+    .split(',')
+    .map(normalizeOrigin)
+    .filter(Boolean);
+
+const DEV_JWT_ACCESS_FALLBACK = 'vidtube_dev_access_secret_key_change_in_production_2026';
+const DEV_JWT_REFRESH_FALLBACK = 'vidtube_dev_refresh_secret_key_change_in_production_2026';
+
+const primaryClientUrl = normalizeOrigin(process.env.CLIENT_URL || 'http://localhost:5173');
+const configuredAllowedOrigins = Array.from(
+  new Set([
+    ...parseOriginsList(process.env.CLIENT_URL || ''),
+    ...parseOriginsList(process.env.ALLOWED_ORIGINS || process.env.CORS_ORIGINS || '')
+  ])
+);
+
 const config = {
   port: parseInt(process.env.PORT, 10) || 5000,
   nodeEnv: process.env.NODE_ENV || 'development',
   isProduction: process.env.NODE_ENV === 'production',
   mongodbUri: process.env.MONGODB_URI || 'mongodb://localhost:27017/vidtube',
-  clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
+  clientUrl: primaryClientUrl || 'http://localhost:5173',
+  allowedOrigins: configuredAllowedOrigins,
 
   // Authentication & Tokens
-  jwtSecret: process.env.JWT_SECRET || 'vidtube_dev_access_secret_key_change_in_production_2026',
+  jwtSecret: process.env.JWT_SECRET || DEV_JWT_ACCESS_FALLBACK,
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '15m',
-  jwtRefreshSecret: process.env.JWT_REFRESH_SECRET || 'vidtube_dev_refresh_secret_key_change_in_production_2026',
+  jwtRefreshSecret: process.env.JWT_REFRESH_SECRET || DEV_JWT_REFRESH_FALLBACK,
   jwtRefreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
 
   // Cloudinary Media Storage
@@ -120,7 +140,7 @@ const config = {
   downloads: {
     tokenSecret:
       (process.env.DOWNLOAD_TOKEN_SECRET || '').trim() ||
-      (process.env.JWT_ACCESS_SECRET || '').trim() ||
+      (process.env.JWT_SECRET || '').trim() ||
       'vidtube-download-hmac-dev-secret-change-me',
     urlTtlSeconds: Math.max(60, parseInt(process.env.DOWNLOAD_URL_TTL_SECONDS, 10) || 300),
     sessionTtlMinutes: Math.max(5, parseInt(process.env.DOWNLOAD_SESSION_TTL_MINUTES, 10) || 30),
@@ -134,7 +154,125 @@ const config = {
     get isConfigured() {
       return Boolean(this.clientId);
     }
+  },
+
+  // Smart Login Theme & Account Security Configuration
+  security: {
+    trustProxy: (() => {
+      const raw = (process.env.TRUST_PROXY || '').trim();
+      if (!raw) return 'loopback';
+      if (raw === 'true') return true;
+      if (raw === 'false') return false;
+      const num = Number(raw);
+      return Number.isNaN(num) ? raw : num;
+    })(),
+    otpSecret:
+      (process.env.OTP_HMAC_SECRET || '').trim() ||
+      (process.env.JWT_SECRET || '').trim() ||
+      'vidtube_dev_otp_hmac_secret_2026',
+    otpExpiryMinutes: Math.max(1, parseInt(process.env.OTP_EXPIRY_MINUTES, 10) || 5),
+    otpMaxAttempts: Math.max(1, parseInt(process.env.OTP_MAX_ATTEMPTS, 10) || 5),
+    otpResendCooldownSeconds: Math.max(10, parseInt(process.env.OTP_RESEND_COOLDOWN_SECONDS, 10) || 60),
+    otpMaxRequestsPerWindow: Math.max(2, parseInt(process.env.OTP_MAX_REQUESTS_PER_WINDOW, 10) || 6),
+    otpWindowMinutes: Math.max(1, parseInt(process.env.OTP_RATE_WINDOW_MINUTES, 10) || 15),
+    trustedDeviceTtlDays: Math.max(1, parseInt(process.env.TRUSTED_DEVICE_TTL_DAYS, 10) || 30),
+    deviceTrustSecret:
+      (process.env.DEVICE_TRUST_SECRET || '').trim() ||
+      (process.env.JWT_REFRESH_SECRET || '').trim() ||
+      'vidtube_dev_device_trust_secret_2026',
+    geoProviderUrl: (process.env.GEO_IP_PROVIDER_URL || 'https://ipwho.is').trim(),
+    geoTimeoutMs: Math.max(500, parseInt(process.env.GEO_IP_TIMEOUT_MS, 10) || 2500),
+    enableExternalGeoLookup: process.env.DISABLE_EXTERNAL_GEO !== 'true'
+  },
+
+  // Optional SMS OTP Delivery Provider Configuration
+  sms: {
+    provider: (process.env.SMS_PROVIDER || 'none').toLowerCase(),
+    twilioAccountSid: (process.env.TWILIO_ACCOUNT_SID || '').trim(),
+    twilioAuthToken: (process.env.TWILIO_AUTH_TOKEN || '').trim(),
+    twilioFromNumber: (process.env.TWILIO_FROM_NUMBER || '').trim(),
+    get isConfigured() {
+      return (
+        this.provider === 'twilio' &&
+        Boolean(this.twilioAccountSid && this.twilioAuthToken && this.twilioFromNumber)
+      );
+    }
+  },
+
+  // Video Playback, Progress & Completion Rules
+  playback: {
+    completionThresholdPercent: Math.min(
+      100,
+      Math.max(50, parseInt(process.env.WATCH_COMPLETION_PERCENT, 10) || 90)
+    ),
+    minValidWatchSeconds: Math.max(1, parseInt(process.env.MIN_VALID_WATCH_SECONDS, 10) || 3)
+  },
+
+  // Real-Time WebRTC Meetings, STUN/TURN & SFU Configuration
+  meetings: {
+    defaultMaxParticipants: Math.max(2, parseInt(process.env.MEETING_DEFAULT_MAX_PARTICIPANTS, 10) || 12),
+    recommendedMeshLimit: Math.max(2, parseInt(process.env.MEETING_RECOMMENDED_MESH_LIMIT, 10) || 6),
+    hardMaxMeshParticipants: Math.max(2, parseInt(process.env.MEETING_HARD_MAX_PARTICIPANTS, 10) || 25),
+    inactivityCleanupMinutes: Math.max(5, parseInt(process.env.MEETING_CLEANUP_MINUTES, 10) || 30),
+    cleanupIntervalMs: Math.max(30000, parseInt(process.env.MEETING_CLEANUP_INTERVAL_MS, 10) || 60000),
+    stunUrls: (process.env.WEBRTC_STUN_URLS || 'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    turnUrls: (process.env.WEBRTC_TURN_URL || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    turnUsername: (process.env.WEBRTC_TURN_USERNAME || '').trim(),
+    turnCredential: (process.env.WEBRTC_TURN_CREDENTIAL || '').trim(),
+    turnSharedSecret: (process.env.WEBRTC_TURN_SHARED_SECRET || '').trim(),
+    turnCredentialTtlSeconds: Math.max(60, parseInt(process.env.WEBRTC_TURN_TTL_SECONDS, 10) || 3600),
+    maxAttachmentSizeMB: Math.max(1, parseInt(process.env.MEETING_MAX_ATTACHMENT_MB, 10) || 10),
+    maxRecordingSizeMB: Math.max(10, parseInt(process.env.MEETING_MAX_RECORDING_MB, 10) || 250),
+    recordingRetentionDays: Math.max(1, parseInt(process.env.MEETING_RECORDING_RETENTION_DAYS, 10) || 30),
+    sfuProvider: (process.env.SFU_PROVIDER || 'none').toLowerCase(),
+    livekitUrl: (process.env.LIVEKIT_URL || '').trim(),
+    livekitApiKey: (process.env.LIVEKIT_API_KEY || '').trim(),
+    livekitApiSecret: (process.env.LIVEKIT_API_SECRET || '').trim(),
+    get hasTurnConfigured() {
+      return (
+        this.turnUrls.length > 0 &&
+        Boolean((this.turnUsername && this.turnCredential) || this.turnSharedSecret)
+      );
+    },
+    get hasSfuConfigured() {
+      return (
+        this.sfuProvider === 'livekit' &&
+        Boolean(this.livekitUrl && this.livekitApiKey && this.livekitApiSecret)
+      );
+    }
   }
 };
 
-module.exports = { config };
+/**
+ * Validate critical production configuration before accepting traffic
+ */
+const validateProductionConfig = () => {
+  if (!config.isProduction) return [];
+  const errors = [];
+
+  if (
+    !process.env.MONGODB_URI ||
+    config.mongodbUri.includes('your_mongodb_connection_string')
+  ) {
+    errors.push('MONGODB_URI must be set to a valid MongoDB Atlas/production URI.');
+  }
+  if (!process.env.JWT_SECRET || config.jwtSecret === DEV_JWT_ACCESS_FALLBACK) {
+    errors.push('JWT_SECRET must be set to a strong production secret.');
+  }
+  if (!process.env.JWT_REFRESH_SECRET || config.jwtRefreshSecret === DEV_JWT_REFRESH_FALLBACK) {
+    errors.push('JWT_REFRESH_SECRET must be set to a strong production secret.');
+  }
+  if (config.allowedOrigins.length === 0) {
+    errors.push('CLIENT_URL (or ALLOWED_ORIGINS) must be set to your production frontend origin.');
+  }
+
+  return errors;
+};
+
+module.exports = { config, validateProductionConfig };

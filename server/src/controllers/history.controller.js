@@ -12,7 +12,17 @@ const { ApiResponse } = require('../utils/apiResponse');
  */
 const trackProgress = async (req, res, next) => {
   try {
-    const { videoId, shortId, contentId, contentType, watchedSeconds, duration, completed } = req.body;
+    const {
+      videoId,
+      shortId,
+      contentId,
+      watchedSeconds,
+      duration,
+      completed,
+      cumulativeWatchedSeconds,
+      seekedToEnd,
+      isRestart
+    } = req.body;
     const targetId = req.validatedTargetId || videoId || shortId || contentId;
     const resolvedType = req.validatedContentType || (shortId ? 'Short' : 'Video');
 
@@ -22,7 +32,10 @@ const trackProgress = async (req, res, next) => {
       contentType: resolvedType,
       watchedSeconds,
       duration,
-      completed
+      completed,
+      cumulativeWatchedSeconds,
+      seekedToEnd,
+      isRestart
     });
 
     return res.status(200).json(ApiResponse.success(record, 'Watch progress recorded.'));

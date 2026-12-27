@@ -141,6 +141,42 @@ const userSchema = new mongoose.Schema(
       type: Number,
       default: 0,
       min: 0
+    },
+    // Smart IST Theme Preferences
+    themePreference: {
+      type: String,
+      enum: ['light', 'dark'],
+      default: 'dark'
+    },
+    themeMode: {
+      type: String,
+      enum: ['auto', 'manual'],
+      default: 'auto'
+    },
+    lastAutomaticThemeUpdate: {
+      type: Date,
+      default: null
+    },
+    // Verified Mobile Contact (Optional for SMS OTP fallback when SMS provider is configured)
+    phoneNumber: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: [24, 'Phone number cannot exceed 24 characters']
+    },
+    isPhoneVerified: {
+      type: Boolean,
+      default: false
+    },
+    preferredOtpChannel: {
+      type: String,
+      enum: ['email', 'sms'],
+      default: 'email'
+    },
+    // Video Player Preferences
+    autoplayNext: {
+      type: Boolean,
+      default: true
     }
   },
   {

@@ -1,27 +1,53 @@
 /**
  * VidTube Homepage
- * Complete Phase 1-3 YouTube UI Shell: Sticky Category Chips + Responsive Video Grid
- * Fetches real public videos from API with seamless fallback to sample showcase videos.
+ * Sticky Category Chips, Continue Watching, Shorts Shelf, Real Paginated Recommendations,
+ * Skeleton Loading, Error/Retry Handling & Category Empty States
  */
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Link, useParams, useNavigate, useLocation } from 'react-router-dom';
 import CategoryChips from '../components/video/CategoryChips';
-import VideoGrid from '../components/video/VideoGrid';
+import VideoGrid, { VideoGridSkeleton } from '../components/video/VideoGrid';
 import ShortsShelf from '../components/shorts/ShortsShelf';
 import ContinueWatchingRow from '../components/home/ContinueWatchingRow';
-import { SAMPLE_VIDEOS } from '../utils/sampleData';
-import { Sparkles, UploadCloud, Loader2 } from 'lucide-react';
+import { AlertCircle, RefreshCw, Loader2 } from 'lucide-react';
 import recommendationService from '../services/recommendationService';
 import historyService from '../services/historyService';
 import { useAuth } from '../hooks/useAuth';
-import { Link } from 'react-router-dom';
+import { CATEGORIES } from '../utils/constants';
+
+const PAGE_LIMIT = 24;
+
+const resolveExploreCategory = (slug) => {
+  if (!slug) return 'All';
+  const normalized = slug.trim().toLowerCase();
+  if (normalized === 'trending') return 'All';
+  const matched = CATEGORIES.find((cat) => cat.toLowerCase() === normalized);
+  return matched || 'All';
+};
 
 export const HomePage = () => {
+  const { category } = useParams();
+  const navigate = useNavigate();
+  const location = useLocation();
   const { isAuthenticated } = useAuth();
-  const [selectedCategory, setSelectedCategory] = useState('All');
-  const [showWelcomeBanner, setShowWelcomeBanner] = useState(true);
-  const [realVideos, setRealVideos] = useState([]);
+
+  const [selectedCategory, setSelectedCategory] = useState(() => resolveExploreCategory(category));
+  const [videos, setVideos] = useState([]);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalVideos, setTotalVideos] = useState(0);
   const [continueWatchingItems, setContinueWatchingItems] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState(null);
+  const [retryCounter, setRetryCounter] = useState(0);
+
+  const requestSeqRef = useRef(0);
+
+  // Keep selectedCategory synchronized with /explore/:category URL param
+  useEffect(() => {
+    setSelectedCategory(resolveExploreCategory(category));
+  }, [category]);
 
   // Fetch Continue Watching if authenticated
   useEffect(() => {
@@ -30,11 +56,13 @@ export const HomePage = () => {
       historyService
         .getContinueWatching()
         .then((res) => {
-          if (isMounted && res?.data) {
+          if (isMounted && Array.isArray(res?.data)) {
             setContinueWatchingItems(res.data);
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          if (isMounted) setContinueWatchingItems([]);
+        });
     } else {
       setContinueWatchingItems([]);
     }
@@ -43,101 +71,97 @@ export const HomePage = () => {
     };
   }, [isAuthenticated]);
 
-  // Fetch recommended videos from backend
-  useEffect(() => {
-    let isMounted = true;
-    const fetchVideos = async () => {
+  const loadVideos = useCallback(
+    async (targetPage = 1, append = false) => {
+      const seq = ++requestSeqRef.current;
       try {
-        setLoading(true);
+        if (append) {
+          setLoadingMore(true);
+        } else {
+          setLoading(true);
+          setError(null);
+        }
+
         const params = {
-          limit: 24,
+          page: targetPage,
+          limit: PAGE_LIMIT,
           ...(selectedCategory !== 'All' ? { category: selectedCategory } : {})
         };
+
         const res = await recommendationService.getRecommendations(params);
-        if (isMounted && res.data && Array.isArray(res.data.videos)) {
-          setRealVideos(res.data.videos);
-        }
+        if (seq !== requestSeqRef.current) return;
+
+        const payload = res?.data || {};
+        const incoming = Array.isArray(payload.videos) ? payload.videos : [];
+        const pagination = payload.pagination || {};
+
+        setVideos((prev) => {
+          if (!append) return incoming;
+          const seen = new Set(prev.map((v) => v._id || v.id));
+          const merged = [...prev];
+          incoming.forEach((item) => {
+            const itemId = item._id || item.id;
+            if (itemId && !seen.has(itemId)) {
+              seen.add(itemId);
+              merged.push(item);
+            }
+          });
+          return merged;
+        });
+
+        setPage(pagination.page || targetPage);
+        setTotalPages(pagination.pages || 1);
+        setTotalVideos(typeof pagination.total === 'number' ? pagination.total : incoming.length);
       } catch (err) {
-        // Silently fall back to sample videos if backend is not yet populated or offline
-        console.debug('Using sample showcase videos:', err.message);
+        if (seq !== requestSeqRef.current) return;
+        if (!append) {
+          setVideos([]);
+        }
+        setError(err?.message || 'Unable to load videos from the server right now.');
       } finally {
-        if (isMounted) setLoading(false);
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
-    };
+    },
+    [selectedCategory]
+  );
 
-    fetchVideos();
-    return () => {
-      isMounted = false;
-    };
-  }, [selectedCategory, isAuthenticated]);
+  // Re-fetch page 1 cleanly on category, auth state, or explicit retry changes
+  useEffect(() => {
+    setPage(1);
+    loadVideos(1, false);
+  }, [loadVideos, isAuthenticated, retryCounter]);
 
-  // Filter sample videos by category if not 'All'
-  const filteredSampleVideos = useMemo(() => {
-    if (selectedCategory === 'All') return SAMPLE_VIDEOS;
-    return SAMPLE_VIDEOS.filter(
-      (v) => v.category?.toLowerCase() === selectedCategory.toLowerCase()
-    );
-  }, [selectedCategory]);
-
-  // Combine real uploaded videos first, followed by sample videos if real videos are few
-  const displayVideos = useMemo(() => {
-    if (realVideos.length > 0) {
-      return realVideos;
+  const handleSelectCategory = (nextCategory) => {
+    if (nextCategory === selectedCategory && !location.pathname.startsWith('/explore/')) {
+      return;
     }
-    return filteredSampleVideos;
-  }, [realVideos, filteredSampleVideos]);
+    setSelectedCategory(nextCategory);
+    if (location.pathname.startsWith('/explore/')) {
+      navigate(nextCategory === 'All' ? '/' : `/explore/${encodeURIComponent(nextCategory.toLowerCase())}`);
+    }
+  };
+
+  const handleRetry = () => {
+    setRetryCounter((prev) => prev + 1);
+  };
+
+  const hasMore = page < totalPages && videos.length < totalVideos;
 
   return (
-    <div className="w-full">
-      {/* Horizontal Category Filter Chips */}
+    <div className="w-full min-h-[calc(100vh-56px)]">
+      {/* Sticky Horizontal Category Filter Chips */}
       <CategoryChips
         selectedCategory={selectedCategory}
-        onSelectCategory={setSelectedCategory}
+        onSelectCategory={handleSelectCategory}
       />
 
-      {/* Main Container */}
-      <div className="px-4 sm:px-6 pt-4">
-        {/* Phase 7 Architectural Showcase Banner */}
-        {showWelcomeBanner && (
-          <div className="mb-6 p-4 rounded-2xl bg-neutral-100 dark:bg-neutral-800/80 border border-neutral-200 dark:border-neutral-700/60 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 transition">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-[#FF0033]/10 text-[#FF0033] flex items-center justify-center flex-shrink-0">
-                <Sparkles className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold uppercase tracking-wider text-[#FF0033] bg-[#FF0033]/10 px-2 py-0.5 rounded-full">
-                    Phase 7 Active
-                  </span>
-                  <h2 className="text-sm font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
-                    VidTube Search, Playlists, History & Recommendations Engine Deployed
-                  </h2>
-                </div>
-                <p className="text-xs text-[#606060] dark:text-[#aaaaaa] mt-0.5">
-                  Full-text multi-type search, personalized recommendations, watch history resume, and playlist management active.
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-              <Link
-                to="/upload"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#FF0033] text-white hover:bg-[#d9002c] transition shadow-sm"
-              >
-                <UploadCloud className="w-3.5 h-3.5" />
-                Upload Video
-              </Link>
-              <button
-                onClick={() => setShowWelcomeBanner(false)}
-                className="text-xs font-medium text-neutral-500 hover:text-neutral-800 dark:hover:text-white px-3 py-1.5 rounded-lg hover:bg-neutral-200 dark:hover:bg-neutral-700 transition"
-              >
-                Dismiss
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Continue Watching Section for Authenticated Users */}
-        {continueWatchingItems.length > 0 && (
+      {/* Main Content Container */}
+      <div className="px-4 sm:px-6 pt-4 max-w-[2200px] mx-auto">
+        {/* Continue Watching Row (Authenticated Users Only) */}
+        {continueWatchingItems.length > 0 && selectedCategory === 'All' && (
           <ContinueWatchingRow
             items={continueWatchingItems}
             onItemRemoved={(id) =>
@@ -146,17 +170,89 @@ export const HomePage = () => {
           />
         )}
 
-        {/* Dedicated Shorts Shelf */}
-        <ShortsShelf />
+        {/* Shorts Shelf on Home All Feed */}
+        {selectedCategory === 'All' && !error && <ShortsShelf />}
 
-        {/* Video Grid */}
-        {loading && realVideos.length === 0 ? (
-          <div className="flex items-center justify-center py-20 text-neutral-400 gap-2">
-            <Loader2 className="w-5 h-5 animate-spin" />
-            <span className="text-sm">Loading videos...</span>
+        {/* Main Video Feed States: Skeleton -> Error -> Empty -> Video Grid */}
+        {loading ? (
+          <VideoGridSkeleton count={8} />
+        ) : error ? (
+          <div className="my-12 max-w-md mx-auto rounded-2xl border border-red-200 dark:border-red-900/50 bg-red-50/70 dark:bg-red-950/25 p-6 text-center">
+            <div className="w-12 h-12 rounded-full bg-red-100 dark:bg-red-900/40 text-red-600 dark:text-red-400 flex items-center justify-center mx-auto mb-3">
+              <AlertCircle className="w-6 h-6" />
+            </div>
+            <h2 className="text-base font-semibold text-[#0f0f0f] dark:text-[#f1f1f1]">
+              Couldn&apos;t load videos
+            </h2>
+            <p className="text-sm text-[#606060] dark:text-[#aaaaaa] mt-1">{error}</p>
+            <button
+              type="button"
+              onClick={handleRetry}
+              className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#0f0f0f] text-white dark:bg-white dark:text-[#0f0f0f] text-sm font-semibold hover:opacity-90 transition"
+            >
+              <RefreshCw className="w-4 h-4" />
+              Retry
+            </button>
+          </div>
+        ) : videos.length === 0 ? (
+          <div className="py-12 text-center">
+            <VideoGrid
+              videos={[]}
+              emptyTitle={
+                selectedCategory === 'Watched' && !isAuthenticated
+                  ? 'Sign in to view your watched videos'
+                  : `No videos found in "${selectedCategory}"`
+              }
+              emptyDescription={
+                selectedCategory === 'Watched' && !isAuthenticated
+                  ? 'Your watch history is available once you sign in to your VidTube account.'
+                  : 'Try another category chip or browse all public videos.'
+              }
+            />
+            {selectedCategory === 'Watched' && !isAuthenticated ? (
+              <Link
+                to="/login"
+                className="inline-flex items-center px-4 py-2 rounded-full bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 transition"
+              >
+                Sign in
+              </Link>
+            ) : (
+              selectedCategory !== 'All' && (
+                <button
+                  type="button"
+                  onClick={() => handleSelectCategory('All')}
+                  className="inline-flex items-center px-4 py-2 rounded-full bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 text-sm font-semibold hover:opacity-90 transition"
+                >
+                  Browse all videos
+                </button>
+              )
+            )}
           </div>
         ) : (
-          <VideoGrid videos={displayVideos} />
+          <>
+            <VideoGrid videos={videos} />
+
+            {/* Pagination Control */}
+            {hasMore && (
+              <div className="flex flex-col items-center justify-center pb-12 pt-2 gap-2">
+                <button
+                  type="button"
+                  disabled={loadingMore}
+                  onClick={() => loadVideos(page + 1, true)}
+                  className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full border border-neutral-300 dark:border-neutral-700 bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-sm font-semibold text-[#0f0f0f] dark:text-[#f1f1f1] transition disabled:opacity-60"
+                >
+                  {loadingMore ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Loading more...
+                    </>
+                  ) : (
+                    `Show more videos (${totalVideos - videos.length} more)`
+                  )}
+                </button>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

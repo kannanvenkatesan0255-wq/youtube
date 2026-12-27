@@ -35,11 +35,27 @@ const watchHistorySchema = new mongoose.Schema(
       type: Number,
       default: 0
     },
+    maxWatchedSeconds: {
+      type: Number,
+      default: 0
+    },
+    cumulativeWatchedSeconds: {
+      type: Number,
+      default: 0
+    },
     duration: {
       type: Number,
       default: 0
     },
     completed: {
+      type: Boolean,
+      default: false
+    },
+    completedAt: {
+      type: Date,
+      default: null
+    },
+    completionEventRecorded: {
       type: Boolean,
       default: false
     },

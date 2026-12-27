@@ -7,11 +7,14 @@ const {
   getProfile,
   updateProfile,
   changePassword,
-  updateAvatar
+  updateAvatar,
+  updateThemePreference,
+  updateSecurityContact
 } = require('../controllers/user.controller');
 const {
   validateUpdateProfile,
-  validateChangePassword
+  validateChangePassword,
+  validateThemeUpdate
 } = require('../validators/auth.validator');
 const { authenticate } = require('../middleware/auth.middleware');
 
@@ -29,5 +32,11 @@ router.post('/change-password', validateChangePassword, changePassword);
 
 // Avatar modification
 router.patch('/avatar', updateAvatar);
+
+// Smart Theme preference & mode (auto/manual, light/dark)
+router.patch('/theme', validateThemeUpdate, updateThemePreference);
+
+// Security OTP contact preferences
+router.patch('/security-contact', updateSecurityContact);
 
 module.exports = router;

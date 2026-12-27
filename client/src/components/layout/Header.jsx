@@ -20,7 +20,8 @@ import {
   Tv,
   Upload,
   ChevronRight,
-  ShieldAlert
+  ShieldAlert,
+  ShieldCheck
 } from 'lucide-react';
 import { useSidebar } from '../../hooks/useSidebar';
 import { useTheme } from '../../hooks/useTheme';
@@ -381,6 +382,14 @@ export const Header = () => {
                           <span>Upload video</span>
                         </Link>
                         <Link
+                          to="/meetings"
+                          onClick={() => setIsUserMenuOpen(false)}
+                          className="flex items-center gap-3 px-4 py-2.5 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-700/60 transition"
+                        >
+                          <Video className="w-5 h-5 text-[#FF0033]" />
+                          <span>VidTube Meetings</span>
+                        </Link>
+                        <Link
                           to="/studio"
                           onClick={() => setIsUserMenuOpen(false)}
                           className="flex items-center gap-3 px-4 py-2.5 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-700/60 transition"
@@ -404,7 +413,15 @@ export const Header = () => {
                           className="flex items-center gap-3 px-4 py-2.5 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-700/60 transition"
                         >
                           <Settings className="w-5 h-5 text-neutral-500" />
-                          <span>Settings & Security</span>
+                          <span>Settings &amp; Profile</span>
+                        </Link>
+                        <Link
+                          to="/security"
+                          onClick={() => setIsUserMenuOpen(false)}
+                          className="flex items-center gap-3 px-4 py-2.5 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-700/60 transition"
+                        >
+                          <ShieldCheck className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+                          <span>Security &amp; Devices</span>
                         </Link>
                       </div>
 

@@ -4,7 +4,7 @@
  */
 const mongoose = require('mongoose');
 const { ApiError } = require('../utils/apiError');
-const { isSupportedLanguage } = require('../services/language.service');
+const { normalizeLanguageCode, isSupportedLanguage } = require('../services/language.service');
 const { COMMENT_CONFIG } = require('../constants/appConstants');
 
 /**
@@ -95,7 +95,7 @@ const validateUpdateComment = (req, res, next) => {
  */
 const validateTranslateComment = (req, res, next) => {
   const targetLang = req.body?.targetLanguage || req.query?.targetLanguage || req.user?.preferredLanguage || 'en';
-  const normalized = String(targetLang).trim().toLowerCase();
+  const normalized = normalizeLanguageCode(String(targetLang));
 
   if (!isSupportedLanguage(normalized)) {
     return next(new ApiError(400, `Unsupported target language "${targetLang}".`));

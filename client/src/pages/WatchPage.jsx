@@ -3,14 +3,13 @@
  * Complete YouTube-exact video watching experience with adaptive video player,
  * theater mode, channel header, action buttons, expandable description, and related video recommendations.
  */
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Share2,
   Bookmark,
   MoreHorizontal,
   Check,
-  Sparkles,
   Loader2,
   AlertCircle,
   ListVideo,
@@ -31,11 +30,19 @@ import DownloadModal from '../components/downloads/DownloadModal';
 import { videoService } from '../services/videoService';
 import playlistService from '../services/playlistService';
 import watchLaterService from '../services/watchLaterService';
-import historyService from '../services/historyService';
+import authService from '../services/authService';
 import recommendationService from '../services/recommendationService';
 import { useAuth } from '../context/AuthContext';
 import { formatViews, formatTimeAgo, formatDuration } from '../utils/formatters';
 import { SAMPLE_VIDEOS } from '../utils/sampleData';
+import {
+  getSavedTheaterMode,
+  saveTheaterMode,
+  getSavedAutoplay,
+  saveAutoplay,
+  getGuestProgress,
+  saveGuestProgress
+} from '../utils/playerRegistry';
 
 export const WatchPage = () => {
   const { videoId } = useParams();
@@ -53,7 +60,7 @@ export const WatchPage = () => {
 
   // Resume Progress
   const [initialTime, setInitialTime] = useState(0);
-  const [resumeToast, setResumeToast] = useState(null);
+  const [wasCompleted, setWasCompleted] = useState(false);
 
   // Related Videos
   const [relatedVideos, setRelatedVideos] = useState([]);
@@ -62,8 +69,11 @@ export const WatchPage = () => {
   // Playlist queue state
   const [playlistQueue, setPlaylistQueue] = useState(null);
 
-  // UI States
-  const [isTheaterMode, setIsTheaterMode] = useState(false);
+  // Persistent Player UI States
+  const [isTheaterMode, setIsTheaterMode] = useState(() => getSavedTheaterMode());
+  const [autoplayEnabled, setAutoplayEnabled] = useState(() =>
+    typeof user?.autoplayNext === 'boolean' ? user.autoplayNext : getSavedAutoplay()
+  );
   const [isDescriptionExpanded, setIsDescriptionExpanded] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
@@ -72,8 +82,38 @@ export const WatchPage = () => {
 
   // View tracking and progress save refs
   const hasTrackedViewRef = useRef(false);
-  const lastProgressSavedRef = useRef(0);
-  const currentProgressRef = useRef({ currentTime: 0, duration: 0 });
+  const currentProgressRef = useRef({
+    currentTime: 0,
+    duration: 0,
+    cumulativeWatchedSeconds: 0,
+    seekedToEnd: false
+  });
+
+  useEffect(() => {
+    if (typeof user?.autoplayNext === 'boolean') {
+      setAutoplayEnabled(user.autoplayNext);
+      saveAutoplay(user.autoplayNext);
+    }
+  }, [user?.autoplayNext]);
+
+  const handleToggleTheater = useCallback(() => {
+    setIsTheaterMode((prev) => {
+      const next = !prev;
+      saveTheaterMode(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleAutoplay = useCallback(() => {
+    setAutoplayEnabled((prev) => {
+      const next = !prev;
+      saveAutoplay(next);
+      if (user) {
+        authService.updateProfile({ autoplayNext: next }).catch(() => {});
+      }
+      return next;
+    });
+  }, [user]);
 
   /**
    * 1. Load Video Playback Details & Saved Resume Progress
@@ -82,7 +122,15 @@ export const WatchPage = () => {
     let isMounted = true;
     setLoading(true);
     setError(null);
+    setInitialTime(0);
+    setWasCompleted(false);
     hasTrackedViewRef.current = false;
+    currentProgressRef.current = {
+      currentTime: 0,
+      duration: 0,
+      cumulativeWatchedSeconds: 0,
+      seekedToEnd: false
+    };
 
     const fetchVideoData = async () => {
       try {
@@ -93,19 +141,27 @@ export const WatchPage = () => {
         const videoData = res.data?.data || res.data;
         setVideo(videoData);
 
-        // If authenticated, fetch saved watch progress
+        // Fetch saved watch progress from backend (authenticated) or localStorage (guest)
         if (user) {
           try {
             const progRes = await videoService.getProgress(videoId);
             const progData = progRes.data?.data || progRes.data;
-            if (progData?.hasHistory && progData.progress > 5) {
-              const savedSecs = progData.progress;
-              setInitialTime(savedSecs);
-              setResumeToast(`Resumed from ${formatDuration(savedSecs)}`);
-              setTimeout(() => setResumeToast(null), 4000);
+            if (!isMounted) return;
+            if (progData?.completed) {
+              setWasCompleted(true);
+            }
+            if (progData?.hasHistory && progData.progress > 5 && !progData.completed) {
+              setInitialTime(progData.progress);
             }
           } catch (e) {
             console.debug('No prior watch history:', e.message);
+          }
+        } else {
+          const guestProg = getGuestProgress(videoId);
+          if (guestProg?.completed) {
+            setWasCompleted(true);
+          } else if (guestProg && guestProg.progress > 5) {
+            setInitialTime(guestProg.progress);
           }
         }
       } catch (err) {
@@ -206,11 +262,12 @@ export const WatchPage = () => {
   }, [videoId]);
 
   /**
-   * 4. Handle Time Updates: Track Legitimate View & Debounced Progress Save
+   * 4. Handle Time Updates (track view >= 5s) + Unified Progress Persistence
    */
   const handleTimeUpdate = useCallback(
     (currentTime, duration) => {
-      currentProgressRef.current = { currentTime, duration };
+      currentProgressRef.current.currentTime = currentTime;
+      currentProgressRef.current.duration = duration;
 
       // Legitimate View Tracking: Count view after 5s of cumulative playback
       if (!hasTrackedViewRef.current && currentTime >= 5) {
@@ -225,49 +282,115 @@ export const WatchPage = () => {
           })
           .catch((err) => console.debug('View tracking notice:', err.message));
       }
-
-      // Save watch progress every 15 seconds if authenticated
-      if (user && duration > 0) {
-        const nowSec = Math.floor(currentTime);
-        if (Math.abs(nowSec - lastProgressSavedRef.current) >= 15) {
-          lastProgressSavedRef.current = nowSec;
-          historyService
-            .trackWatch({
-              videoId,
-              contentType: 'Video',
-              watchedSeconds: nowSec,
-              duration: Math.floor(duration),
-              completed: duration > 0 && nowSec / duration >= 0.9
-            })
-            .catch(() => {});
-        }
-      }
     },
-    [videoId, user]
+    [videoId]
+  );
+
+  const handleSaveProgress = useCallback(
+    ({
+      currentTime,
+      duration,
+      cumulativeWatchedSeconds = 0,
+      seekedToEnd = false,
+      isRestart = false,
+      trigger = 'periodic'
+    }) => {
+      currentProgressRef.current = {
+        currentTime,
+        duration,
+        cumulativeWatchedSeconds,
+        seekedToEnd
+      };
+
+      const cleanProgress = Math.max(0, Math.floor(currentTime));
+      const cleanDuration = Math.max(0, Math.floor(duration || video?.duration || 0));
+
+      if (!user) {
+        saveGuestProgress(videoId, {
+          progress: cleanProgress,
+          duration: cleanDuration,
+          cumulativeWatchedSeconds,
+          seekedToEnd,
+          isRestart,
+          completionThresholdPercent: video?.completionThresholdPercent || 90
+        });
+        return;
+      }
+
+      if (cleanProgress < 3 && !isRestart) return;
+
+      const payload = {
+        progress: cleanProgress,
+        duration: cleanDuration,
+        cumulativeWatchedSeconds: Math.floor(cumulativeWatchedSeconds),
+        seekedToEnd: Boolean(seekedToEnd),
+        isRestart: Boolean(isRestart)
+      };
+
+      // Use fetch with keepalive during page unload/refresh for best-effort delivery
+      if (trigger === 'pagehide' && typeof fetch === 'function') {
+        const apiBase = import.meta.env.VITE_API_BASE_URL || '/api';
+        fetch(`${apiBase}/videos/${videoId}/progress`, {
+          method: 'POST',
+          credentials: 'include',
+          keepalive: true,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        }).catch(() => {});
+        return;
+      }
+
+      videoService
+        .saveProgress(videoId, payload)
+        .then((res) => {
+          const saved = res?.data?.data || res?.data;
+          if (saved?.completed) {
+            setWasCompleted(true);
+          }
+        })
+        .catch(() => {});
+    },
+    [videoId, user, video?.duration, video?.completionThresholdPercent]
   );
 
   /**
-   * 5. Save Final Progress on Unmount or Page Navigation
+   * 5. Save Final Progress on Route Change / Component Unmount
    */
   useEffect(() => {
     return () => {
-      if (user && currentProgressRef.current.duration > 0) {
-        const finalSecs = Math.floor(currentProgressRef.current.currentTime);
-        const totalDur = Math.floor(currentProgressRef.current.duration);
-        if (finalSecs > 3) {
-          historyService
-            .trackWatch({
-              videoId,
-              contentType: 'Video',
-              watchedSeconds: finalSecs,
-              duration: totalDur,
-              completed: totalDur > 0 && finalSecs / totalDur >= 0.9
+      const snap = currentProgressRef.current;
+      if (snap.duration > 0 && snap.currentTime >= 3) {
+        if (user) {
+          videoService
+            .saveProgress(videoId, {
+              progress: Math.floor(snap.currentTime),
+              duration: Math.floor(snap.duration),
+              cumulativeWatchedSeconds: Math.floor(snap.cumulativeWatchedSeconds || 0),
+              seekedToEnd: Boolean(snap.seekedToEnd)
             })
             .catch(() => {});
+        } else {
+          saveGuestProgress(videoId, {
+            progress: Math.floor(snap.currentTime),
+            duration: Math.floor(snap.duration),
+            cumulativeWatchedSeconds: Math.floor(snap.cumulativeWatchedSeconds || 0),
+            seekedToEnd: Boolean(snap.seekedToEnd)
+          });
         }
       }
     };
   }, [videoId, user]);
+
+  /**
+   * Resolve Next Video (Playlist takes precedence over Related recommendations)
+   */
+  const nextVideoItem = useMemo(() => {
+    if (playlistQueue?.videos?.length > 0 && listIndex + 1 < playlistQueue.videos.length) {
+      const entry = playlistQueue.videos[listIndex + 1]?.video;
+      if (entry && typeof entry === 'object') return entry;
+    }
+    return relatedVideos.length > 0 ? relatedVideos[0] : null;
+  }, [playlistQueue, listIndex, relatedVideos]);
 
   /**
    * Interactive Action Handlers
@@ -354,14 +477,6 @@ export const WatchPage = () => {
 
   return (
     <div className="w-full pb-16">
-      {/* Resume Toast Notification */}
-      {resumeToast && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#212121] text-white text-xs font-medium shadow-2xl border border-neutral-700 animate-in fade-in slide-in-from-bottom-4 duration-200">
-          <Sparkles className="w-4 h-4 text-[#FF0033]" />
-          <span>{resumeToast}</span>
-        </div>
-      )}
-
       {/* Share Copied Toast */}
       {shareCopied && (
         <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0f0f0f] text-white text-xs font-medium shadow-2xl border border-neutral-700 animate-in fade-in duration-150">
@@ -370,48 +485,44 @@ export const WatchPage = () => {
         </div>
       )}
 
-      {/* Theater Mode Top Player Container */}
-      {isTheaterMode && (
-        <div className="w-full bg-black mb-6">
-          <div className="max-w-[1700px] mx-auto">
+      {/* Main Watch Page Single-Tree Grid (Theater Mode switches span without unmounting VideoPlayer!) */}
+      <div className="max-w-[1720px] mx-auto px-0 sm:px-6 lg:px-8">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_390px] xl:grid-cols-[minmax(0,1fr)_410px] gap-6">
+          {/* Persistent Video Player Wrapper */}
+          <div
+            className={
+              isTheaterMode
+                ? 'lg:col-span-2 bg-black sm:rounded-2xl overflow-hidden'
+                : 'lg:col-start-1'
+            }
+          >
             <VideoPlayer
+              key={video._id || videoId}
+              videoId={video._id || videoId}
               src={video.videoUrl}
               hlsUrl={video.hlsUrl}
               poster={video.thumbnailUrl}
               title={video.title}
+              resolution={video.resolution}
+              subtitles={video.subtitles || []}
+              previewThumbnails={video.previewThumbnails || null}
               initialTime={initialTime}
+              wasCompleted={wasCompleted}
+              completionThresholdPercent={video.completionThresholdPercent || 90}
               maxStreamingQuality={video.entitlements?.maxStreamingQuality || 'auto'}
-              isTheaterMode={true}
-              onToggleTheater={() => setIsTheaterMode(false)}
+              isTheaterMode={isTheaterMode}
+              autoplayEnabled={autoplayEnabled}
+              nextVideo={nextVideoItem}
+              onToggleTheater={handleToggleTheater}
+              onToggleAutoplay={handleToggleAutoplay}
               onTimeUpdate={handleTimeUpdate}
+              onSaveProgress={handleSaveProgress}
               onNextVideo={handleNextVideo}
             />
           </div>
-        </div>
-      )}
 
-      {/* Main Watch Page Content Container */}
-      <div className="max-w-[1720px] mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex flex-col lg:flex-row gap-6">
-          {/* Left Column: Primary Video & Details */}
-          <div className="flex-1 min-w-0">
-            {/* Standard Mode Player */}
-            {!isTheaterMode && (
-              <div className="w-full mb-4">
-                <VideoPlayer
-                  src={video.videoUrl}
-                  hlsUrl={video.hlsUrl}
-                  poster={video.thumbnailUrl}
-                  title={video.title}
-                  initialTime={initialTime}
-                  maxStreamingQuality={video.entitlements?.maxStreamingQuality || 'auto'}
-                  isTheaterMode={false}
-                  onToggleTheater={() => setIsTheaterMode(true)}
-                  onTimeUpdate={handleTimeUpdate}
-                  onNextVideo={handleNextVideo}
-                />
-              </div>
-            )}
+          {/* Left Column: Primary Video Details & Comments */}
+          <div className="lg:col-start-1 min-w-0 px-4 sm:px-0">
 
             {/* Video Title */}
             <h1 className="text-lg sm:text-xl font-bold leading-snug text-[#0f0f0f] dark:text-[#f1f1f1] mb-3">
@@ -587,7 +698,11 @@ export const WatchPage = () => {
           </div>
 
           {/* Right Column: Playlist Queue & Related Video Recommendations */}
-          <div className="w-full lg:w-96 xl:w-[410px] flex-shrink-0 space-y-4">
+          <div
+            className={`w-full space-y-4 px-4 sm:px-0 ${
+              isTheaterMode ? 'lg:col-start-2 lg:row-start-2' : 'lg:col-start-2 lg:row-start-1 lg:row-span-2'
+            }`}
+          >
             {/* Playlist Queue Header (if active) */}
             {playlistQueue && (
               <div className="p-4 rounded-2xl bg-neutral-100 dark:bg-neutral-800/80 border border-neutral-200 dark:border-neutral-700 shadow-sm">
@@ -630,9 +745,31 @@ export const WatchPage = () => {
             )}
 
             <div>
-              <h3 className="text-sm font-bold uppercase tracking-wider text-neutral-500 mb-3 px-1">
-                Related Videos
-              </h3>
+              <div className="flex items-center justify-between mb-3 px-1">
+                <h3 className="text-sm font-bold uppercase tracking-wider text-neutral-500">
+                  Up Next &amp; Related
+                </h3>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoplayEnabled}
+                  onClick={handleToggleAutoplay}
+                  className="inline-flex items-center gap-2 text-xs font-semibold text-neutral-600 dark:text-neutral-300"
+                >
+                  <span>Autoplay</span>
+                  <span
+                    className={`w-8 h-4 rounded-full relative transition-colors ${
+                      autoplayEnabled ? 'bg-blue-600' : 'bg-neutral-400 dark:bg-neutral-700'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition-transform ${
+                        autoplayEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </span>
+                </button>
+              </div>
 
               {relatedLoading ? (
                 <div className="flex items-center justify-center py-12 text-neutral-400">

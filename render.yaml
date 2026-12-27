@@ -4,15 +4,15 @@ services:
     runtime: node
     plan: free
     region: oregon
-    buildCommand: npm install --workspace=server
+    buildCommand: npm install --omit=dev --workspace=server
     startCommand: npm run start --workspace=server
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
       - key: NODE_ENV
         value: production
-      - key: PORT
-        value: 10000
+      - key: TRUST_PROXY
+        value: 1
       - key: MONGODB_URI
         sync: false
       - key: JWT_SECRET
@@ -25,6 +25,12 @@ services:
         value: 7d
       - key: CLIENT_URL
         sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: OTP_HMAC_SECRET
+        generateValue: true
+      - key: DEVICE_TRUST_SECRET
+        generateValue: true
       - key: CLOUDINARY_CLOUD_NAME
         sync: false
       - key: CLOUDINARY_API_KEY
@@ -64,7 +70,7 @@ services:
       - key: PLATFORM_NAME
         value: VidTube
       - key: TRANSLATION_PROVIDER
-        value: google
+        value: mymemory
       - key: TRANSLATION_API_KEY
         sync: false
       - key: GOOGLE_CLIENT_ID

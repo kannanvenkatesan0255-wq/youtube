@@ -23,6 +23,10 @@ import Avatar from '../../components/common/Avatar';
 import Button from '../../components/common/Button';
 import PasswordStrength from '../../components/common/PasswordStrength';
 import commentService from '../../services/commentService';
+import {
+  DEFAULT_SUPPORTED_LANGUAGES,
+  detectBrowserLanguage
+} from '../../utils/languagePreferences';
 
 export const ProfilePage = () => {
   const {
@@ -45,16 +49,21 @@ export const ProfilePage = () => {
     commentMentions: user?.notificationPreferences?.commentMentions ?? true,
     commentLikes: user?.notificationPreferences?.commentLikes ?? true
   });
-  const [languages, setLanguages] = useState([
-    { code: 'en', name: 'English', nativeName: 'English' },
-    { code: 'ta', name: 'Tamil', nativeName: 'தமிழ்' },
-    { code: 'hi', name: 'Hindi', nativeName: 'हिन्दी' },
-    { code: 'es', name: 'Spanish', nativeName: 'Español' },
-    { code: 'fr', name: 'French', nativeName: 'Français' },
-    { code: 'de', name: 'German', nativeName: 'Deutsch' }
-  ]);
+  const [languages, setLanguages] = useState(DEFAULT_SUPPORTED_LANGUAGES);
   const [prefMessage, setPrefMessage] = useState(null);
   const [isUpdatingPrefs, setIsUpdatingPrefs] = useState(false);
+
+  useEffect(() => {
+    if (user?.preferredLanguage) {
+      setPreferredLanguage(user.preferredLanguage);
+    }
+    if (user?.publicLocation !== undefined) {
+      setPublicLocation(user.publicLocation || '');
+    }
+    if (user?.showLocationPublicly !== undefined) {
+      setShowLocationPublicly(Boolean(user.showLocationPublicly));
+    }
+  }, [user?.preferredLanguage, user?.publicLocation, user?.showLocationPublicly]);
 
   useEffect(() => {
     commentService
@@ -211,8 +220,15 @@ export const ProfilePage = () => {
             )}
           </div>
 
-          {/* Quick Sign Out Action */}
-          <div>
+          {/* Quick Actions: Security & Sign Out */}
+          <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2">
+            <Link
+              to="/security"
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 text-xs font-semibold hover:bg-blue-100 dark:hover:bg-blue-900/50 transition"
+            >
+              <Shield className="w-4 h-4" />
+              Security &amp; Sessions
+            </Link>
             <Button
               variant="outline"
               size="sm"
@@ -428,8 +444,15 @@ export const ProfilePage = () => {
                     </option>
                   ))}
                 </select>
-                <p className="text-[11px] text-neutral-500 mt-1">
-                  Used as the default target language whenever you click Translate on any comment or reply.
+                <p className="text-[11px] text-neutral-500 mt-1 flex items-center justify-between gap-2">
+                  <span>Used as the default target language when translating comments and replies.</span>
+                  <button
+                    type="button"
+                    onClick={() => setPreferredLanguage(detectBrowserLanguage(languages))}
+                    className="text-blue-600 dark:text-blue-400 font-semibold hover:underline shrink-0"
+                  >
+                    Detect browser ({detectBrowserLanguage(languages).toUpperCase()})
+                  </button>
                 </p>
               </div>
 

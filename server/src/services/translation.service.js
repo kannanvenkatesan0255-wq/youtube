@@ -7,8 +7,37 @@ const crypto = require('crypto');
 const TranslationCache = require('../models/TranslationCache');
 const { config } = require('../config/env');
 const { ApiError } = require('../utils/apiError');
-const { detectLanguage, isSupportedLanguage } = require('./language.service');
+const {
+  detectLanguage,
+  detectLanguageDetailed,
+  normalizeLanguageCode,
+  isSupportedLanguage
+} = require('./language.service');
+const { COMMENT_CONFIG } = require('../constants/appConstants');
 const { logger } = require('../utils/logger');
+
+let testProviderOverride = null;
+const inFlightTranslations = new Map();
+
+/**
+ * Set deterministic mock translation handler in automated tests only
+ */
+const _setTranslationProviderForTest = (fn) => {
+  testProviderOverride = fn;
+};
+
+/**
+ * Decode common HTML entities occasionally returned by Google Translate REST API v2
+ */
+const decodeHtmlEntities = (str) => {
+  if (!str || typeof str !== 'string') return str;
+  return str
+    .replace(/&#39;|&#x27;|&apos;/gi, "'")
+    .replace(/&quot;/gi, '"')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&');
+};
 
 /**
  * Compute SHA-256 cache key hash for original text
@@ -68,6 +97,10 @@ const fetchWithTimeout = async (url, options = {}, timeoutMs = config.translatio
  * Call configured external translation provider
  */
 const callProviderTranslate = async ({ text, sourceLanguage, targetLanguage }) => {
+  if (testProviderOverride) {
+    return await testProviderOverride({ text, sourceLanguage, targetLanguage });
+  }
+
   const provider = config.translation.provider;
 
   if (provider === 'google') {
@@ -112,7 +145,7 @@ const callProviderTranslate = async ({ text, sourceLanguage, targetLanguage }) =
     }
 
     return {
-      translatedText: item.translatedText,
+      translatedText: decodeHtmlEntities(item.translatedText),
       detectedSourceLanguage: item.detectedSourceLanguage || sourceLanguage,
       provider: 'google'
     };
@@ -215,34 +248,78 @@ const callProviderTranslate = async ({ text, sourceLanguage, targetLanguage }) =
   }
 
   if (provider === 'mymemory') {
-    const src =
+    const srcRaw =
       sourceLanguage && sourceLanguage !== 'auto' && sourceLanguage !== 'und'
-        ? sourceLanguage
-        : detectLanguage(text) || 'en';
-    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${encodeURIComponent(`${src}|${targetLanguage}`)}${
-      config.translation.myMemoryEmail ? `&de=${encodeURIComponent(config.translation.myMemoryEmail)}` : ''
-    }`;
+        ? normalizeLanguageCode(sourceLanguage)
+        : normalizeLanguageCode(detectLanguage(text)) || 'en';
+    const src = isSupportedLanguage(srcRaw) ? srcRaw : 'en';
 
-    const res = await fetchWithTimeout(url, { method: 'GET' });
-    const data = await res.json().catch(() => ({}));
-
-    if (res.status === 429 || data?.responseStatus === 429) {
-      throw new ApiError(429, 'Translation rate limit exceeded. Please try again later.');
-    }
-    if (!res.ok || (data?.responseStatus && Number(data.responseStatus) >= 400)) {
-      throw new ApiError(
-        Number(data?.responseStatus) === 403 ? 403 : 502,
-        data?.responseDetails || 'Translation provider failed to translate this text.'
-      );
+    // MyMemory requires two distinct language codes in langpair (src|target)
+    if (src === targetLanguage) {
+      return {
+        translatedText: text,
+        detectedSourceLanguage: src,
+        provider: 'mymemory'
+      };
     }
 
-    const translated = data?.responseData?.translatedText;
-    if (!translated) {
-      throw new ApiError(502, 'Translation provider returned empty text.');
+    // Split comments exceeding MyMemory's 500-char GET limit cleanly at word/sentence boundaries
+    const chunkText = (input, maxChars = 420) => {
+      if (input.length <= maxChars) return [input];
+      const chunks = [];
+      let remaining = input;
+      while (remaining.length > maxChars) {
+        let sliceEnd = remaining.lastIndexOf(' ', maxChars);
+        if (sliceEnd < Math.floor(maxChars * 0.5)) sliceEnd = maxChars;
+        chunks.push(remaining.slice(0, sliceEnd).trim());
+        remaining = remaining.slice(sliceEnd).trim();
+      }
+      if (remaining) chunks.push(remaining);
+      return chunks;
+    };
+
+    const translateChunk = async (chunk) => {
+      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(chunk)}&langpair=${encodeURIComponent(`${src}|${targetLanguage}`)}${
+        config.translation.myMemoryEmail ? `&de=${encodeURIComponent(config.translation.myMemoryEmail)}` : ''
+      }`;
+
+      const res = await fetchWithTimeout(url, { method: 'GET' });
+      const data = await res.json().catch(() => ({}));
+
+      if (res.status === 429 || Number(data?.responseStatus) === 429) {
+        throw new ApiError(429, 'Translation rate limit exceeded. Please try again later.');
+      }
+
+      const translated = data?.responseData?.translatedText || '';
+      if (/^MYMEMORY WARNING:/i.test(translated)) {
+        throw new ApiError(429, 'Free translation quota reached for today. Please retry later.');
+      }
+
+      if (!res.ok || (data?.responseStatus && Number(data.responseStatus) >= 400)) {
+        const details = data?.responseDetails || 'Translation provider failed to translate this text.';
+        const statusCode = /INVALID LANGUAGE PAIR|PLEASE SELECT TWO DISTINCT LANGUAGES/i.test(details)
+          ? 400
+          : Number(data?.responseStatus) === 403
+            ? 403
+            : 502;
+        throw new ApiError(statusCode, details);
+      }
+
+      if (!translated) {
+        throw new ApiError(502, 'Translation provider returned empty text.');
+      }
+
+      return decodeHtmlEntities(translated);
+    };
+
+    const parts = chunkText(text);
+    const translatedParts = [];
+    for (const part of parts) {
+      translatedParts.push(await translateChunk(part));
     }
 
     return {
-      translatedText: translated,
+      translatedText: translatedParts.join(' '),
       detectedSourceLanguage: src,
       provider: 'mymemory'
     };
@@ -252,28 +329,68 @@ const callProviderTranslate = async ({ text, sourceLanguage, targetLanguage }) =
 };
 
 /**
- * Translate text into targetLanguage with cache lookup and store.
- * Preserves @mentions and never modifies the original comment document text.
+ * Remove cached translations when a comment is edited and no active copy remains
  */
-const translateText = async ({ text, sourceLanguage = '', targetLanguage }) => {
+const invalidateTranslationCacheForText = async (text) => {
+  if (!text || typeof text !== 'string' || !text.trim()) return 0;
+  try {
+    const res = await TranslationCache.deleteMany({ originalTextHash: hashText(text) });
+    return res?.deletedCount || 0;
+  } catch (err) {
+    logger.warn(`Translation cache invalidation notice: ${err.message}`);
+    return 0;
+  }
+};
+
+/**
+ * Translate text into targetLanguage with cache lookup, concurrent request coalescing,
+ * mention preservation, and original text immutability.
+ */
+const translateText = async ({ text, sourceLanguage = '', targetLanguage, force = false }) => {
   if (!text || typeof text !== 'string' || !text.trim()) {
     throw new ApiError(400, 'Comment text is required for translation.');
   }
 
-  const normalizedTarget = (targetLanguage || '').trim().toLowerCase();
+  const trimmed = text.trim();
+  const maxLen = COMMENT_CONFIG.MAX_COMMENT_LENGTH || 2000;
+  if (trimmed.length > maxLen) {
+    throw new ApiError(400, `Translation input cannot exceed ${maxLen} characters.`);
+  }
+
+  const normalizedTarget = normalizeLanguageCode(targetLanguage);
   if (!isSupportedLanguage(normalizedTarget)) {
     throw new ApiError(400, `Unsupported target language "${targetLanguage}".`);
   }
 
-  const trimmed = text.trim();
-  const detectedSource = (
-    sourceLanguage && sourceLanguage !== 'auto'
-      ? sourceLanguage
-      : detectLanguage(trimmed)
-  ).toLowerCase();
+  const explicitSource =
+    sourceLanguage && sourceLanguage !== 'auto' ? normalizeLanguageCode(sourceLanguage) : '';
+  const langInfo = detectLanguageDetailed(trimmed);
+  const detectedSource = (explicitSource || langInfo.language || 'und').toLowerCase();
 
-  // Identity short-circuit if comment is already in the target language
-  if (detectedSource === normalizedTarget && detectedSource !== 'und') {
+  // Do not send pure emojis/numbers/punctuation to external translation providers
+  if (!langInfo.hasTranslatableText) {
+    return {
+      originalText: trimmed,
+      translatedText: trimmed,
+      sourceLanguage: 'und',
+      targetLanguage: normalizedTarget,
+      provider: 'identity',
+      cached: false,
+      sameLanguage: true,
+      noTranslatableText: true
+    };
+  }
+
+  // Short-circuit high-confidence same-language requests unless user manually forced translation
+  const shouldSkipSameLanguage =
+    detectedSource === normalizedTarget &&
+    detectedSource !== 'und' &&
+    !langInfo.isUncertain &&
+    !langInfo.isMixed &&
+    !langInfo.isThanglish &&
+    !force;
+
+  if (shouldSkipSameLanguage) {
     return {
       originalText: trimmed,
       translatedText: trimmed,
@@ -288,12 +405,16 @@ const translateText = async ({ text, sourceLanguage = '', targetLanguage }) => {
   const textHash = hashText(trimmed);
 
   // 1. Check MongoDB TranslationCache (must not be expired)
-  const cachedEntry = await TranslationCache.findOne({
+  const cacheQuery = {
     originalTextHash: textHash,
-    sourceLanguage: { $in: [detectedSource, 'auto'] },
     targetLanguage: normalizedTarget,
     expiresAt: { $gt: new Date() }
-  }).lean();
+  };
+  if (explicitSource && !langInfo.isMixed && !langInfo.isThanglish) {
+    cacheQuery.sourceLanguage = { $in: [explicitSource, 'auto'] };
+  }
+
+  const cachedEntry = await TranslationCache.findOne(cacheQuery).lean();
 
   if (cachedEntry) {
     return {
@@ -307,56 +428,82 @@ const translateText = async ({ text, sourceLanguage = '', targetLanguage }) => {
     };
   }
 
-  // 2. Mask mentions & call genuine backend translation provider
-  const { maskedText, mentions } = maskMentions(trimmed);
-  const providerResult = await callProviderTranslate({
-    text: maskedText,
-    sourceLanguage: detectedSource,
-    targetLanguage: normalizedTarget
-  });
-
-  const finalTranslatedText = unmaskMentions(providerResult.translatedText, mentions);
-  const resolvedSource = (providerResult.detectedSourceLanguage || detectedSource || 'auto').toLowerCase();
-
-  // 3. Persist successful translation into TranslationCache with TTL
-  const ttlMs = (config.translation.cacheTtlDays || 30) * 24 * 60 * 60 * 1000;
-  const expiresAt = new Date(Date.now() + ttlMs);
-
-  try {
-    await TranslationCache.findOneAndUpdate(
-      {
-        originalTextHash: textHash,
-        sourceLanguage: resolvedSource,
-        targetLanguage: normalizedTarget
-      },
-      {
-        $set: {
-          originalText: trimmed,
-          translatedText: finalTranslatedText,
-          provider: providerResult.provider,
-          expiresAt
-        }
-      },
-      { upsert: true, new: true }
-    );
-  } catch (cacheErr) {
-    logger.warn(`Translation cache write notice: ${cacheErr.message}`);
+  // 2. Coalesce simultaneous identical translation requests into a single provider call
+  const inFlightKey = `${textHash}:${explicitSource || 'auto'}:${normalizedTarget}`;
+  if (inFlightTranslations.has(inFlightKey)) {
+    const shared = await inFlightTranslations.get(inFlightKey);
+    return { ...shared, cached: true };
   }
 
-  return {
-    originalText: trimmed,
-    translatedText: finalTranslatedText,
-    sourceLanguage: resolvedSource,
-    targetLanguage: normalizedTarget,
-    provider: providerResult.provider,
-    cached: false,
-    sameLanguage: false
-  };
+  const executionPromise = (async () => {
+    const { maskedText, mentions } = maskMentions(trimmed);
+    const providerSource =
+      langInfo.isThanglish || langInfo.isMixed || langInfo.isUncertain ? 'auto' : detectedSource;
+
+    const providerResult = await callProviderTranslate({
+      text: maskedText,
+      sourceLanguage: providerSource,
+      targetLanguage: normalizedTarget
+    });
+
+    const finalTranslatedText = unmaskMentions(
+      decodeHtmlEntities(providerResult.translatedText),
+      mentions
+    );
+    const resolvedSource = (
+      providerResult.detectedSourceLanguage ||
+      (providerSource === 'auto' ? detectedSource : providerSource) ||
+      'auto'
+    ).toLowerCase();
+
+    const ttlMs = (config.translation.cacheTtlDays || 30) * 24 * 60 * 60 * 1000;
+    const expiresAt = new Date(Date.now() + ttlMs);
+
+    try {
+      await TranslationCache.findOneAndUpdate(
+        {
+          originalTextHash: textHash,
+          sourceLanguage: resolvedSource,
+          targetLanguage: normalizedTarget
+        },
+        {
+          $set: {
+            originalText: trimmed,
+            translatedText: finalTranslatedText,
+            provider: providerResult.provider,
+            expiresAt
+          }
+        },
+        { upsert: true, new: true }
+      );
+    } catch (cacheErr) {
+      logger.warn(`Translation cache write notice: ${cacheErr.message}`);
+    }
+
+    return {
+      originalText: trimmed,
+      translatedText: finalTranslatedText,
+      sourceLanguage: resolvedSource,
+      targetLanguage: normalizedTarget,
+      provider: providerResult.provider,
+      cached: false,
+      sameLanguage: false
+    };
+  })();
+
+  inFlightTranslations.set(inFlightKey, executionPromise);
+  try {
+    return await executionPromise;
+  } finally {
+    inFlightTranslations.delete(inFlightKey);
+  }
 };
 
 module.exports = {
   translateText,
   hashText,
   maskMentions,
-  unmaskMentions
+  unmaskMentions,
+  invalidateTranslationCacheForText,
+  _setTranslationProviderForTest
 };

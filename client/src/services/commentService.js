@@ -84,8 +84,11 @@ export const commentService = {
   /**
    * Translate comment or reply via backend provider
    */
-  translateComment: (commentId, targetLanguage) => {
-    return api.post(`/comments/${commentId}/translate`, { targetLanguage });
+  translateComment: (commentId, targetLanguage, options = {}) => {
+    return api.post(`/comments/${commentId}/translate`, {
+      targetLanguage,
+      ...(options.force ? { force: true } : {})
+    });
   },
 
   /**

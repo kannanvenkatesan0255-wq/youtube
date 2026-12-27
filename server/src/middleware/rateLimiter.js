@@ -187,6 +187,20 @@ const paymentOrderLimiter = createMongoRateLimiter({
   message: 'Too many payment requests in a short period.'
 });
 
+const meetingCreateLimiter = createMongoRateLimiter({
+  actionName: 'meeting_create',
+  windowMs: 15 * 60 * 1000,
+  max: parseInt(process.env.RATE_LIMIT_MEETING_CREATE_MAX, 10) || 30,
+  message: 'Too many meetings created in a short period.'
+});
+
+const meetingJoinLimiter = createMongoRateLimiter({
+  actionName: 'meeting_join',
+  windowMs: 60 * 1000,
+  max: parseInt(process.env.RATE_LIMIT_MEETING_JOIN_MAX, 10) || 30,
+  message: 'Too many meeting join attempts.'
+});
+
 module.exports = {
   authLimiter,
   loginLimiter,
@@ -200,5 +214,7 @@ module.exports = {
   commentTranslateLimiter,
   mentionSearchLimiter,
   downloadAuthLimiter,
-  paymentOrderLimiter
+  paymentOrderLimiter,
+  meetingCreateLimiter,
+  meetingJoinLimiter
 };

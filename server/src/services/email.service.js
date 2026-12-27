@@ -283,8 +283,64 @@ const processPendingEmailJobs = async (limit = 20) => {
   return { processed: jobs.length, sent: sentCount };
 };
 
+/**
+ * Send login security OTP verification email
+ * Never exposes OTP in production logs; dispatches via SMTP transporter or dev fallback.
+ */
+const sendLoginOtpEmail = async ({ to, name, otp, expiresInMinutes = 5, context = {} }) => {
+  const safeName = name || 'VidTube User';
+  const subject = `VidTube Security Code: ${otp}`;
+  const locationText = context.locationLabel || 'Approximate location unavailable';
+  const deviceText = context.deviceLabel || 'Unrecognized device';
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; background: #ffffff; border: 1px solid #e5e7eb; border-radius: 12px;">
+      <h2 style="color: #0f0f0f; margin-bottom: 12px;">VidTube Account Security Verification</h2>
+      <p style="color: #374151; font-size: 14px;">Hi ${safeName},</p>
+      <p style="color: #374151; font-size: 14px;">
+        A sign-in attempt to your VidTube account triggered additional security verification (${context.reasonLabel || 'new device or location'}).
+      </p>
+      <div style="margin: 20px 0; padding: 16px; background: #f3f4f6; border-radius: 10px; text-align: center;">
+        <div style="font-size: 12px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.08em;">One-Time Verification Code</div>
+        <div style="font-size: 32px; font-weight: 700; letter-spacing: 0.25em; color: #111827; margin-top: 6px;">${otp}</div>
+        <div style="font-size: 12px; color: #6b7280; margin-top: 6px;">Expires in ${expiresInMinutes} minutes</div>
+      </div>
+      <div style="font-size: 13px; color: #4b5563; background: #f9fafb; padding: 12px; border-radius: 8px;">
+        <div><strong>Device / Browser:</strong> ${deviceText}</div>
+        <div><strong>Approximate Location:</strong> ${locationText}</div>
+        <div><strong>IP Address:</strong> ${context.ipAddress || 'Unknown'}</div>
+      </div>
+      <p style="color: #6b7280; font-size: 12px; margin-top: 16px;">
+        If this wasn't you, change your password immediately and review your Security Dashboard. Never share this code with anyone.
+      </p>
+    </div>
+  `;
+
+  const text = `Hi ${safeName},\n\nYour VidTube verification code is: ${otp}\nExpires in: ${expiresInMinutes} minutes\nDevice: ${deviceText}\nApproximate Location: ${locationText}\nIP: ${context.ipAddress || 'Unknown'}\n\nNever share this code with anyone.`;
+
+  const active = getActiveTransporter();
+  if (active) {
+    await active.sendMail({
+      from: config.smtp.from,
+      to,
+      subject,
+      html,
+      text
+    });
+    return { delivered: true, mode: 'smtp' };
+  }
+
+  if (!config.isProduction) {
+    logger.warn(`[DEV FALLBACK] Login OTP prepared for ${to} (${deviceText}, ${locationText}). Configure SMTP in server/.env for real email delivery.`);
+    return { delivered: false, mode: 'dev_fallback' };
+  }
+
+  throw new Error('SMTP email service is not configured for login security OTP delivery.');
+};
+
 module.exports = {
   sendPasswordResetEmail,
+  sendLoginOtpEmail,
   queueSubscriptionEmail,
   processPendingEmailJobs,
   renderSubscriptionEmailContent,

@@ -20,6 +20,8 @@ const {
   getDailyWatchSnapshot
 } = require('../services/entitlement.service');
 const { resolveEffectiveMembership, getDownloadPolicySettings } = require('../services/membership.service');
+const { evaluateCompletionState } = require('../services/history.service');
+const { config } = require('../config/env');
 const { logger } = require('../utils/logger');
 const {
   VIDEO_VISIBILITY,
@@ -673,6 +675,9 @@ const getPlaybackInfo = async (req, res, next) => {
       hasHls: Boolean(hlsUrl),
       format: video.format || 'mp4',
       duration: video.duration || 0,
+      subtitles: Array.isArray(video.subtitles) ? video.subtitles : [],
+      previewThumbnails: video.previewThumbnails || null,
+      completionThresholdPercent: config.playback?.completionThresholdPercent || 90,
       resolution: video.resolution || (video.height >= 1080 ? '1080p' : video.height >= 720 ? '720p' : '480p'),
       width: video.width || 0,
       height: video.height || 0,
@@ -813,7 +818,7 @@ const trackVideoView = async (req, res, next) => {
 const savePlaybackProgress = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { progress, duration } = req.body;
+    const { progress, duration, cumulativeWatchedSeconds, seekedToEnd = false, isRestart = false } = req.body;
 
     const video = await Video.findById(id);
     if (!video) {
@@ -829,24 +834,72 @@ const savePlaybackProgress = async (req, res, next) => {
     }
 
     const existingHistory = await WatchHistory.findOne({ user: req.user._id, video: id }).lean();
-    const watchedSeconds = Math.max(0, Math.floor(progress));
+    const rawWatchedSeconds = Math.max(0, Math.floor(progress));
+    const totalDuration = Math.max(0, Math.floor(duration || video.duration || existingHistory?.duration || 0));
+    const minValidWatchSeconds = config.playback?.minValidWatchSeconds || 3;
+
+    // Ignore ultra-short accidental sessions when no existing record is stored
+    if (!existingHistory && rawWatchedSeconds < minValidWatchSeconds && !isRestart) {
+      return res.status(200).json(
+        ApiResponse.success(
+          {
+            videoId: id,
+            progress: 0,
+            duration: totalDuration,
+            completed: false,
+            ignoredShortSession: true
+          },
+          'Playback session below minimum tracking threshold.'
+        )
+      );
+    }
+
+    // Never overwrite meaningful completed progress with 0s/accidental restart noise unless restarting explicitly
+    const watchedSeconds =
+      existingHistory?.completed && !isRestart && rawWatchedSeconds < 5
+        ? existingHistory.watchedSeconds
+        : rawWatchedSeconds;
+
     const deltaSeconds = req.body.deltaSeconds !== undefined
       ? Math.max(0, Math.floor(req.body.deltaSeconds))
       : Math.max(0, watchedSeconds - (existingHistory?.watchedSeconds || 0));
-    const totalDuration = Math.max(0, Math.floor(duration || video.duration || 0));
-    const completed = totalDuration > 0 ? (watchedSeconds / totalDuration >= 0.9) : false;
+
+    const completed = evaluateCompletionState({
+      watchedSeconds,
+      duration: totalDuration,
+      cumulativeWatchedSeconds,
+      seekedToEnd,
+      existingHistory
+    });
+
+    const highestCumulative = Math.max(
+      existingHistory?.cumulativeWatchedSeconds || 0,
+      typeof cumulativeWatchedSeconds === 'number' ? Math.floor(cumulativeWatchedSeconds) : watchedSeconds
+    );
+    const shouldRecordCompletionEvent = completed && !existingHistory?.completionEventRecorded;
+    const now = new Date();
+
+    const updateSet = {
+      contentType: 'Video',
+      watchedSeconds,
+      maxWatchedSeconds: Math.max(existingHistory?.maxWatchedSeconds || 0, watchedSeconds),
+      cumulativeWatchedSeconds: highestCumulative,
+      duration: totalDuration,
+      completed,
+      lastWatchedAt: now
+    };
+
+    if (completed && !existingHistory?.completedAt) {
+      updateSet.completedAt = now;
+    }
+    if (shouldRecordCompletionEvent) {
+      updateSet.completionEventRecorded = true;
+    }
 
     const [history, policy, resolvedMembership] = await Promise.all([
       WatchHistory.findOneAndUpdate(
         { user: req.user._id, video: id },
-        {
-          $set: {
-            watchedSeconds,
-            duration: totalDuration,
-            completed,
-            lastWatchedAt: new Date()
-          }
-        },
+        { $set: updateSet },
         { upsert: true, new: true, setDefaultsOnInsert: true }
       ),
       getDownloadPolicySettings(),
@@ -878,7 +931,7 @@ const savePlaybackProgress = async (req, res, next) => {
           viewer: req.user._id
         });
       }
-      if (completed) {
+      if (shouldRecordCompletionEvent) {
         recordEvent({
           channelId: video.channel,
           contentType: 'Video',
@@ -895,8 +948,11 @@ const savePlaybackProgress = async (req, res, next) => {
         {
           videoId: id,
           progress: history.watchedSeconds,
+          maxWatchedSeconds: history.maxWatchedSeconds,
+          cumulativeWatchedSeconds: history.cumulativeWatchedSeconds,
           duration: history.duration,
           completed: history.completed,
+          completedAt: history.completedAt,
           lastWatchedAt: history.lastWatchedAt,
           watchSnapshot
         },
@@ -936,8 +992,11 @@ const getPlaybackProgress = async (req, res, next) => {
         {
           videoId: id,
           progress: history.watchedSeconds,
+          maxWatchedSeconds: history.maxWatchedSeconds || history.watchedSeconds,
+          cumulativeWatchedSeconds: history.cumulativeWatchedSeconds || 0,
           duration: history.duration,
           completed: history.completed,
+          completedAt: history.completedAt || null,
           lastWatchedAt: history.lastWatchedAt,
           hasHistory: true
         },

@@ -2,8 +2,8 @@
  * VidTube Left Sidebar (Expanded & Mobile Drawer)
  * Reproduces YouTube's exact navigation structure and styling
  */
-import React from 'react';
-import { useLocation } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import {
   Home,
   Film,
@@ -26,17 +26,45 @@ import {
   Download,
   Crown,
   CreditCard,
-  GraduationCap
+  GraduationCap,
+  Video
 } from 'lucide-react';
 import { useSidebar } from '../../hooks/useSidebar';
+import { useAuth } from '../../hooks/useAuth';
 import SidebarItem from '../navigation/SidebarItem';
 import Avatar from '../common/Avatar';
-import { SAMPLE_CHANNELS } from '../../utils/sampleData';
+import subscriptionService from '../../services/subscriptionService';
 
 export const Sidebar = () => {
   const { isCollapsed, isMobileOpen, isMobileScreen, closeMobileSidebar } = useSidebar();
+  const { isAuthenticated } = useAuth();
   const location = useLocation();
   const isWatchPage = location.pathname.startsWith('/watch/');
+  const [subscribedChannels, setSubscribedChannels] = useState([]);
+
+  useEffect(() => {
+    let isMounted = true;
+    if (!isAuthenticated) {
+      setSubscribedChannels([]);
+      return undefined;
+    }
+
+    subscriptionService
+      .getMySubscriptions({ limit: 8 })
+      .then((res) => {
+        if (isMounted) {
+          const list = res?.data?.channels || [];
+          setSubscribedChannels(Array.isArray(list) ? list : []);
+        }
+      })
+      .catch(() => {
+        if (isMounted) setSubscribedChannels([]);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [isAuthenticated]);
 
   // If on desktop and collapsed, the MiniSidebar is rendered instead
   if (!isWatchPage && isCollapsed && !isMobileScreen) {
@@ -50,17 +78,22 @@ export const Sidebar = () => {
         <SidebarItem icon={<Home className="w-5 h-5" />} label="Home" to="/" />
         <SidebarItem icon={<Film className="w-5 h-5 text-[#FF0033]" />} label="Shorts" to="/shorts" />
         <SidebarItem icon={<Tv className="w-5 h-5" />} label="Subscriptions" to="/subscriptions" />
+        <SidebarItem icon={<Video className="w-5 h-5 text-blue-500" />} label="Meetings" to="/meetings" />
       </div>
 
       <div className="border-b border-neutral-200 dark:border-neutral-800 my-3" />
 
       {/* Library / "You" Section */}
       <div>
-        <div className="flex items-center justify-between px-3 py-2 text-base font-semibold rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer transition">
+        <Link
+          to="/you"
+          onClick={() => isMobileScreen && closeMobileSidebar()}
+          className="flex items-center justify-between px-3 py-2 text-base font-semibold rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 transition"
+        >
           <span className="flex items-center gap-1.5">
             You <ChevronRight className="w-4 h-4 text-neutral-500" />
           </span>
-        </div>
+        </Link>
         <div className="space-y-0.5 mt-1">
           <SidebarItem icon={<History className="w-5 h-5" />} label="History" to="/history" />
           <SidebarItem icon={<ListVideo className="w-5 h-5" />} label="Playlists" to="/playlists" />
@@ -70,7 +103,7 @@ export const Sidebar = () => {
           <SidebarItem icon={<Crown className="w-5 h-5 text-amber-500" />} label="Membership Plans" to="/plans" />
           <SidebarItem icon={<CreditCard className="w-5 h-5 text-blue-500" />} label="My Subscription" to="/subscription" />
           <SidebarItem icon={<GraduationCap className="w-5 h-5 text-purple-500" />} label="Courses" to="/courses" />
-          <SidebarItem icon={<ThumbsUp className="w-5 h-5" />} label="Liked videos" to="/playlist?list=LL" />
+          <SidebarItem icon={<ThumbsUp className="w-5 h-5" />} label="Liked videos" to="/playlists" />
         </div>
       </div>
 
@@ -82,21 +115,34 @@ export const Sidebar = () => {
           Subscriptions
         </h3>
         <div className="space-y-1 mt-1">
-          {SAMPLE_CHANNELS.map((ch) => (
-            <div
-              key={ch.id}
-              className="flex items-center gap-5 px-3 py-2 rounded-xl text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer transition"
-            >
-              <Avatar src={ch.avatar} name={ch.name} size="xs" />
-              <span className="truncate flex-1">{ch.name}</span>
-              {ch.isLive && (
-                <span className="w-2 h-2 rounded-full bg-[#FF0033] animate-ping" />
-              )}
-              {ch.hasNewVideo && !ch.isLive && (
-                <span className="w-1.5 h-1.5 rounded-full bg-blue-600" />
-              )}
+          {!isAuthenticated ? (
+            <div className="px-3 py-2 text-xs text-neutral-500 dark:text-neutral-400 space-y-2">
+              <p>Sign in to see channels you follow.</p>
+              <Link
+                to="/login"
+                onClick={() => isMobileScreen && closeMobileSidebar()}
+                className="inline-block px-3 py-1 rounded-full border border-neutral-300 dark:border-neutral-700 text-blue-600 dark:text-blue-400 font-semibold hover:bg-blue-50 dark:hover:bg-blue-950/30 transition"
+              >
+                Sign in
+              </Link>
             </div>
-          ))}
+          ) : subscribedChannels.length === 0 ? (
+            <p className="px-3 py-2 text-xs text-neutral-500 dark:text-neutral-400">
+              No subscriptions yet.
+            </p>
+          ) : (
+            subscribedChannels.map((ch) => (
+              <Link
+                key={ch._id}
+                to={`/channel/${ch._id}`}
+                onClick={() => isMobileScreen && closeMobileSidebar()}
+                className="flex items-center gap-4 px-3 py-2 rounded-xl text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 transition"
+              >
+                <Avatar src={ch.avatar} name={ch.name} size="xs" />
+                <span className="truncate flex-1">{ch.name}</span>
+              </Link>
+            ))
+          )}
         </div>
       </div>
 

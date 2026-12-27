@@ -10,12 +10,28 @@ const { ApiResponse } = require('../utils/apiResponse');
 const {
   generateAccessToken,
   generateRefreshToken,
+  verifyAccessToken,
   verifyRefreshToken,
   setTokenCookies,
   clearTokenCookies
 } = require('../utils/token');
 const { sendPasswordResetEmail } = require('../services/email.service');
 const { verifyGoogleIdToken, generateUniqueUsername } = require('../services/googleAuth.service');
+const { applyLoginThemePreference } = require('../services/theme.service');
+const {
+  hashValue,
+  buildDeviceContext,
+  evaluateLoginRisk,
+  recordLoginActivity,
+  issueTrustedDevice,
+  createUserSessionAndTokens,
+  createOtpChallenge,
+  verifyPendingToken,
+  dispatchOtpForChallenge,
+  verifyOtpForChallenge
+} = require('../services/security.service');
+const { PendingLoginVerification } = require('../models/PendingLoginVerification');
+const { UserSession } = require('../models/UserSession');
 const { config } = require('../config/env');
 const { logger } = require('../utils/logger');
 
@@ -40,13 +56,17 @@ const register = async (req, res, next) => {
       return next(new ApiError(409, 'Username is already taken. Please choose another.'));
     }
 
-    // 1. Create User
+    const deviceContext = await buildDeviceContext(req);
+
+    // 1. Create User with Smart IST login theme calculation
     const user = new User({
       name,
       username,
       email,
-      passwordHash: password
+      passwordHash: password,
+      themeMode: 'auto'
     });
+    const themeMeta = applyLoginThemePreference(user);
 
     await user.save();
 
@@ -64,12 +84,23 @@ const register = async (req, res, next) => {
     // Link channel to user
     user.channel = channel._id;
 
-    // 3. Generate Access and Refresh Tokens
-    const accessToken = generateAccessToken(user);
-    const refreshToken = generateRefreshToken(user);
-
-    user.refreshToken = refreshToken;
-    await user.save();
+    // 3. Create tracked session, baseline trusted device, and tokens
+    const { sessionId, accessToken, refreshToken } = await createUserSessionAndTokens({
+      user,
+      authMethod: 'password',
+      deviceContext
+    });
+    await issueTrustedDevice({ res, userId: user._id, deviceContext });
+    await recordLoginActivity({
+      userId: user._id,
+      identifierAttempted: email,
+      deviceContext,
+      status: 'success',
+      authMethod: 'password',
+      otpStatus: 'not_required',
+      deviceTrustStatus: 'newly_trusted',
+      sessionId
+    });
 
     // Set secure HttpOnly cookies
     setTokenCookies(res, accessToken, refreshToken);
@@ -81,7 +112,8 @@ const register = async (req, res, next) => {
         {
           user,
           channel,
-          accessToken
+          accessToken,
+          theme: themeMeta
         },
         'Account and channel successfully created.'
       )
@@ -98,7 +130,8 @@ const register = async (req, res, next) => {
  */
 const login = async (req, res, next) => {
   try {
-    const { identifier, password } = req.body;
+    const { identifier, password, preferredOtpChannel } = req.body;
+    const deviceContext = await buildDeviceContext(req);
 
     // Query user by email OR username (case insensitive)
     const user = await User.findOne({
@@ -111,10 +144,26 @@ const login = async (req, res, next) => {
       .populate('channel');
 
     if (!user) {
+      await recordLoginActivity({
+        userId: null,
+        identifierAttempted: identifier,
+        deviceContext,
+        status: 'failed',
+        authMethod: 'password',
+        failureReason: 'Unknown account identifier'
+      });
       return next(new ApiError(401, 'Invalid email/username or password.'));
     }
 
     if (!user.passwordHash) {
+      await recordLoginActivity({
+        userId: user._id,
+        identifierAttempted: identifier,
+        deviceContext,
+        status: 'failed',
+        authMethod: 'password',
+        failureReason: 'Google-only account password login attempted'
+      });
       return next(
         new ApiError(
           401,
@@ -126,23 +175,87 @@ const login = async (req, res, next) => {
     // Verify bcrypt password
     const isPasswordMatch = await user.isPasswordCorrect(password);
     if (!isPasswordMatch) {
+      await recordLoginActivity({
+        userId: user._id,
+        identifierAttempted: identifier,
+        deviceContext,
+        status: 'failed',
+        authMethod: 'password',
+        failureReason: 'Invalid password'
+      });
       return next(new ApiError(401, 'Invalid email/username or password.'));
     }
 
     // Check account status
     if (user.accountStatus !== 'active') {
+      await recordLoginActivity({
+        userId: user._id,
+        identifierAttempted: identifier,
+        deviceContext,
+        status: 'blocked',
+        authMethod: 'password',
+        failureReason: `Account is ${user.accountStatus}`
+      });
       return next(
         new ApiError(403, `Your account has been ${user.accountStatus}. Please contact support.`)
       );
     }
 
-    // Generate tokens
-    const accessToken = generateAccessToken(user);
-    const refreshToken = generateRefreshToken(user);
+    // Risk-based device & approximate location evaluation
+    const risk = await evaluateLoginRisk({ user, deviceContext, req });
+    if (risk.requiresOtp) {
+      const challengePayload = await createOtpChallenge({
+        user,
+        authMethod: 'password',
+        deviceContext,
+        riskSignals: risk.riskSignals,
+        preferredChannel: preferredOtpChannel
+      });
 
-    // Save refresh token
-    user.refreshToken = refreshToken;
-    await user.save();
+      await recordLoginActivity({
+        userId: user._id,
+        identifierAttempted: identifier,
+        deviceContext,
+        status: 'otp_required',
+        authMethod: 'password',
+        otpStatus: 'pending',
+        deviceTrustStatus: risk.deviceTrustStatus,
+        riskSignals: risk.riskSignals
+      });
+
+      return res.status(200).json(
+        ApiResponse.success(
+          challengePayload,
+          'Additional verification required for unrecognized device or location.'
+        )
+      );
+    }
+
+    // Apply Smart IST theme rule (manual stays manual; auto updates based on Asia/Kolkata clock)
+    const themeMeta = applyLoginThemePreference(user);
+
+    // Establish initial baseline trust if first login, otherwise preserve trust
+    if (risk.establishBaseline) {
+      await issueTrustedDevice({ res, userId: user._id, deviceContext });
+    }
+
+    // Create active UserSession and issue sid-scoped JWTs
+    const { sessionId, accessToken, refreshToken } = await createUserSessionAndTokens({
+      user,
+      authMethod: 'password',
+      deviceContext
+    });
+
+    await recordLoginActivity({
+      userId: user._id,
+      identifierAttempted: identifier,
+      deviceContext,
+      status: 'success',
+      authMethod: 'password',
+      otpStatus: 'not_required',
+      deviceTrustStatus: risk.deviceTrustStatus,
+      sessionId
+    });
 
     // Set secure HttpOnly cookies
     setTokenCookies(res, accessToken, refreshToken);
@@ -154,7 +267,8 @@ const login = async (req, res, next) => {
         {
           user,
           channel: user.channel,
-          accessToken
+          accessToken,
+          theme: themeMeta
         },
         'Logged in successfully.'
       )
@@ -171,12 +285,49 @@ const login = async (req, res, next) => {
  */
 const logout = async (req, res, next) => {
   try {
-    // If authenticated user, clear refresh token in database
-    if (req.user) {
-      await User.findByIdAndUpdate(req.user._id, { $unset: { refreshToken: 1 } });
+    let targetUserId = req.user?._id || null;
+    let targetSessionId = req.sessionId || null;
+
+    if (!targetSessionId) {
+      const bearer =
+        req.headers?.authorization?.startsWith('Bearer ')
+          ? req.headers.authorization.split(' ')[1]
+          : null;
+      const accessRaw = req.cookies?.accessToken || bearer;
+      const refreshRaw = req.cookies?.refreshToken;
+
+      if (accessRaw) {
+        try {
+          const decoded = verifyAccessToken(accessRaw);
+          targetUserId = targetUserId || decoded.id;
+          targetSessionId = targetSessionId || decoded.sid;
+        } catch {
+          // ignore invalid/expired token
+        }
+      }
+      if (!targetSessionId && refreshRaw) {
+        try {
+          const decodedRef = verifyRefreshToken(refreshRaw);
+          targetUserId = targetUserId || decodedRef.id;
+          targetSessionId = targetSessionId || decodedRef.sid;
+        } catch {
+          // ignore invalid/expired token
+        }
+      }
     }
 
-    // Clear client cookies
+    if (targetSessionId) {
+      await UserSession.updateOne(
+        { sessionId: targetSessionId },
+        { $set: { isRevoked: true, revokedAt: new Date(), revokedReason: 'User signed out' } }
+      );
+    }
+
+    if (targetUserId) {
+      await User.findByIdAndUpdate(targetUserId, { $unset: { refreshToken: 1 } });
+    }
+
+    // Clear client auth cookies (keep device trust cookie intact)
     clearTokenCookies(res);
 
     return res.status(200).json(
@@ -230,10 +381,66 @@ const refreshToken = async (req, res, next) => {
       return next(new ApiError(401, 'Refresh token is expired or invalid. Please sign in again.'));
     }
 
-    // Find user with matching refresh token
+    if (decoded.tokenType === 'pending_otp') {
+      clearTokenCookies(res);
+      return next(new ApiError(401, 'Pending verification token cannot refresh session.'));
+    }
+
+    // Find user
     const user = await User.findById(decoded.id).select('+refreshToken').populate('channel');
 
-    if (!user || user.refreshToken !== token) {
+    if (!user) {
+      clearTokenCookies(res);
+      return next(new ApiError(401, 'Refresh token has been revoked or invalidated.'));
+    }
+
+    if (decoded.sid) {
+      const session = await UserSession.findOne({
+        sessionId: decoded.sid,
+        user: user._id
+      }).select('+refreshTokenHash');
+
+      const incomingHash = hashValue(config.jwtRefreshSecret, token);
+      if (
+        !session ||
+        session.isRevoked ||
+        session.expiresAt <= new Date() ||
+        session.refreshTokenHash !== incomingHash
+      ) {
+        clearTokenCookies(res);
+        return next(new ApiError(401, 'Session has been revoked or expired. Please sign in again.'));
+      }
+
+      if (user.accountStatus !== 'active') {
+        clearTokenCookies(res);
+        return next(new ApiError(403, `Account is ${user.accountStatus}.`));
+      }
+
+      const newAccessToken = generateAccessToken(user, decoded.sid);
+      const newRefreshToken = generateRefreshToken(user, decoded.sid);
+      session.refreshTokenHash = hashValue(config.jwtRefreshSecret, newRefreshToken);
+      session.lastActiveAt = new Date();
+      await session.save();
+
+      user.refreshToken = newRefreshToken;
+      await user.save();
+
+      setTokenCookies(res, newAccessToken, newRefreshToken);
+
+      return res.status(200).json(
+        ApiResponse.success(
+          {
+            accessToken: newAccessToken,
+            user,
+            channel: user.channel
+          },
+          'Session token refreshed.'
+        )
+      );
+    }
+
+    // Legacy tokens without sid
+    if (user.refreshToken !== token) {
       clearTokenCookies(res);
       return next(new ApiError(401, 'Refresh token has been revoked or invalidated.'));
     }
@@ -338,11 +545,19 @@ const resetPassword = async (req, res, next) => {
 
     await user.save();
 
-    // Auto-login: generate new tokens
-    const accessToken = generateAccessToken(user);
-    const refreshToken = generateRefreshToken(user);
-    user.refreshToken = refreshToken;
-    await user.save();
+    // Revoke all tracked sessions across devices upon password reset
+    await UserSession.updateMany(
+      { user: user._id, isRevoked: false },
+      { $set: { isRevoked: true, revokedAt: new Date(), revokedReason: 'Password reset completed' } }
+    );
+
+    const deviceContext = await buildDeviceContext(req);
+    const themeMeta = applyLoginThemePreference(user);
+    const { accessToken, refreshToken } = await createUserSessionAndTokens({
+      user,
+      authMethod: 'password',
+      deviceContext
+    });
 
     setTokenCookies(res, accessToken, refreshToken);
 
@@ -352,7 +567,8 @@ const resetPassword = async (req, res, next) => {
       ApiResponse.success(
         {
           user,
-          accessToken
+          accessToken,
+          theme: themeMeta
         },
         'Your password has been reset successfully. You are now signed in.'
       )
@@ -387,6 +603,8 @@ const getGoogleAuthConfig = async (_req, res) => {
 const googleLogin = async (req, res, next) => {
   try {
     const token = req.body.credential || req.body.idToken;
+    const preferredOtpChannel = req.body.preferredOtpChannel;
+    const deviceContext = await buildDeviceContext(req);
     const verified = await verifyGoogleIdToken(token);
 
     // 1. Lookup existing Google-linked account by verified Google sub ID
@@ -405,6 +623,14 @@ const googleLogin = async (req, res, next) => {
       if (emailOwner) {
         // Security requirement: never silently link an email/password account without user verification
         if (!emailOwner.googleId) {
+          await recordLoginActivity({
+            userId: emailOwner._id,
+            identifierAttempted: verified.email,
+            deviceContext,
+            status: 'failed',
+            authMethod: 'google',
+            failureReason: 'Unlinked local account conflict'
+          });
           return next(
             new ApiError(
               409,
@@ -430,8 +656,10 @@ const googleLogin = async (req, res, next) => {
             authProvider: 'google',
             googleId: verified.googleId,
             avatar: verified.picture || '',
-            isEmailVerified: true
+            isEmailVerified: true,
+            themeMode: 'auto'
           });
+          applyLoginThemePreference(user);
           await user.save();
 
           const channel = new Channel({
@@ -468,6 +696,14 @@ const googleLogin = async (req, res, next) => {
     }
 
     if (user.accountStatus !== 'active') {
+      await recordLoginActivity({
+        userId: user._id,
+        identifierAttempted: verified.email,
+        deviceContext,
+        status: 'blocked',
+        authMethod: 'google',
+        failureReason: `Account is ${user.accountStatus}`
+      });
       return next(
         new ApiError(403, `Your account has been ${user.accountStatus}. Please contact support.`)
       );
@@ -481,11 +717,62 @@ const googleLogin = async (req, res, next) => {
       }
     }
 
-    const accessToken = generateAccessToken(user);
-    const refreshToken = generateRefreshToken(user);
+    // Enforce additional OTP verification for existing Google accounts on risky devices/locations
+    // Google Sign-In alone MUST NOT bypass OTP when flagged!
+    if (!isNewUser) {
+      const risk = await evaluateLoginRisk({ user, deviceContext, req });
+      if (risk.requiresOtp) {
+        const challengePayload = await createOtpChallenge({
+          user,
+          authMethod: 'google',
+          deviceContext,
+          riskSignals: risk.riskSignals,
+          preferredChannel: preferredOtpChannel
+        });
 
-    user.refreshToken = refreshToken;
-    await user.save();
+        await recordLoginActivity({
+          userId: user._id,
+          identifierAttempted: verified.email,
+          deviceContext,
+          status: 'otp_required',
+          authMethod: 'google',
+          otpStatus: 'pending',
+          deviceTrustStatus: risk.deviceTrustStatus,
+          riskSignals: risk.riskSignals
+        });
+
+        return res.status(200).json(
+          ApiResponse.success(
+            challengePayload,
+            'Additional verification required for unrecognized device or location.'
+          )
+        );
+      }
+
+      if (risk.establishBaseline) {
+        await issueTrustedDevice({ res, userId: user._id, deviceContext });
+      }
+    } else {
+      await issueTrustedDevice({ res, userId: user._id, deviceContext });
+    }
+
+    const themeMeta = applyLoginThemePreference(user);
+    const { sessionId, accessToken, refreshToken } = await createUserSessionAndTokens({
+      user,
+      authMethod: 'google',
+      deviceContext
+    });
+
+    await recordLoginActivity({
+      userId: user._id,
+      identifierAttempted: verified.email,
+      deviceContext,
+      status: 'success',
+      authMethod: 'google',
+      otpStatus: 'not_required',
+      deviceTrustStatus: isNewUser ? 'newly_trusted' : 'trusted',
+      sessionId
+    });
 
     setTokenCookies(res, accessToken, refreshToken);
 
@@ -499,7 +786,8 @@ const googleLogin = async (req, res, next) => {
           user,
           channel: user.channel,
           accessToken,
-          isNewUser
+          isNewUser,
+          theme: themeMeta
         },
         isNewUser ? 'Account created with Google.' : 'Signed in with Google successfully.'
       )
@@ -555,6 +843,115 @@ const linkGoogleAccount = async (req, res, next) => {
   }
 };
 
+/**
+ * @route   POST /api/auth/otp/send
+ * @route   POST /api/auth/otp/resend
+ * @desc    Send or resend OTP over chosen verified contact channel for a pending challenge
+ * @access  Public (requires signed pendingVerificationToken)
+ */
+const sendLoginOtp = async (req, res, next) => {
+  try {
+    const { pendingToken, channel = 'email', isResend = true } = req.body;
+    const decoded = verifyPendingToken(pendingToken);
+
+    const [challenge, user] = await Promise.all([
+      PendingLoginVerification.findOne({
+        challengeId: decoded.challengeId,
+        user: decoded.id
+      }).select('+otpHash'),
+      User.findById(decoded.id)
+    ]);
+
+    if (!challenge || !user) {
+      return next(new ApiError(401, 'Verification session not found or expired. Please sign in again.'));
+    }
+
+    if (user.accountStatus !== 'active') {
+      return next(new ApiError(403, `Your account has been ${user.accountStatus}.`));
+    }
+
+    const result = await dispatchOtpForChallenge({
+      challenge,
+      user,
+      channel,
+      isResend: Boolean(isResend)
+    });
+
+    return res.status(200).json(
+      ApiResponse.success(result, `Verification code sent to ${result.maskedDestination}.`)
+    );
+  } catch (error) {
+    if (error.retryAfterSeconds) {
+      res.setHeader('Retry-After', String(error.retryAfterSeconds));
+    }
+    next(error);
+  }
+};
+
+/**
+ * @route   POST /api/auth/otp/verify
+ * @desc    Verify OTP challenge, issue session JWTs, optionally trust device, apply IST theme
+ * @access  Public (requires signed pendingVerificationToken)
+ */
+const verifyLoginOtp = async (req, res, next) => {
+  try {
+    const { pendingToken, otp, trustDevice = true } = req.body;
+    const { user, challenge, snapshotContext } = await verifyOtpForChallenge({
+      pendingToken,
+      otp,
+      userLoader: (id) => User.findById(id).select('+refreshToken').populate('channel')
+    });
+
+    const themeMeta = applyLoginThemePreference(user);
+
+    let deviceTrustStatus = 'untrusted';
+    if (trustDevice !== false) {
+      await issueTrustedDevice({
+        res,
+        userId: user._id,
+        deviceContext: snapshotContext
+      });
+      deviceTrustStatus = 'newly_trusted';
+    }
+
+    const { sessionId, accessToken, refreshToken } = await createUserSessionAndTokens({
+      user,
+      authMethod: challenge.authMethod,
+      deviceContext: snapshotContext
+    });
+
+    await recordLoginActivity({
+      userId: user._id,
+      identifierAttempted: user.email,
+      deviceContext: snapshotContext,
+      status: 'otp_verified',
+      authMethod: challenge.authMethod,
+      otpStatus: 'verified',
+      deviceTrustStatus,
+      riskSignals: challenge.riskSignals,
+      sessionId
+    });
+
+    setTokenCookies(res, accessToken, refreshToken);
+
+    return res.status(200).json(
+      ApiResponse.success(
+        {
+          user,
+          channel: user.channel,
+          accessToken,
+          theme: themeMeta,
+          otpVerified: true,
+          deviceTrusted: trustDevice !== false
+        },
+        'Identity verified successfully. Signed in.'
+      )
+    );
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   register,
   login,
@@ -565,5 +962,7 @@ module.exports = {
   resetPassword,
   getGoogleAuthConfig,
   googleLogin,
-  linkGoogleAccount
+  linkGoogleAccount,
+  sendLoginOtp,
+  verifyLoginOtp
 };

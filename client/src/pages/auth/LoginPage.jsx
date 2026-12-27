@@ -9,6 +9,7 @@ import { useAuth } from '../../hooks/useAuth';
 import Logo from '../../components/common/Logo';
 import Button from '../../components/common/Button';
 import GoogleContinueButton from '../../components/auth/GoogleContinueButton';
+import OtpVerificationPanel from '../../components/auth/OtpVerificationPanel';
 
 export const LoginPage = () => {
   const { login, authError, clearAuthError } = useAuth();
@@ -21,6 +22,7 @@ export const LoginPage = () => {
   const [rememberMe, setRememberMe] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [clientErrors, setClientErrors] = useState({});
+  const [otpChallenge, setOtpChallenge] = useState(null);
 
   const validate = () => {
     const errors = {};
@@ -44,6 +46,11 @@ export const LoginPage = () => {
     const result = await login(identifier, password);
     setIsSubmitting(false);
 
+    if (result.requiresOtp && result.challenge) {
+      setOtpChallenge(result.challenge);
+      return;
+    }
+
     if (result.success) {
       const target = location.state?.from?.pathname || '/';
       navigate(target, { replace: true });
@@ -59,13 +66,29 @@ export const LoginPage = () => {
             <Logo showCountryCode={false} />
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-[#0f0f0f] dark:text-[#f1f1f1]">
-            Sign in
+            {otpChallenge ? 'Verify your identity' : 'Sign in'}
           </h1>
           <p className="text-sm text-[#606060] dark:text-[#aaaaaa] mt-1">
-            to continue to VidTube
+            {otpChallenge
+              ? 'Enter the one-time security code to finish signing in'
+              : 'to continue to VidTube'}
           </p>
         </div>
 
+        {otpChallenge ? (
+          <OtpVerificationPanel
+            challenge={otpChallenge}
+            onSuccess={() => {
+              const target = location.state?.from?.pathname || '/';
+              navigate(target, { replace: true });
+            }}
+            onCancel={() => {
+              setOtpChallenge(null);
+              clearAuthError();
+            }}
+          />
+        ) : (
+          <>
         {/* Global Error Banner */}
         {authError && (
           <div className="mb-6 p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 flex items-start gap-2.5 text-red-600 dark:text-red-400 text-xs">
@@ -175,12 +198,15 @@ export const LoginPage = () => {
         {/* YouTube-Style Google Sign-In Option */}
         <div className="mt-4">
           <GoogleContinueButton
+            onOtpRequired={(challenge) => setOtpChallenge(challenge)}
             onSuccess={() => {
               const target = location.state?.from?.pathname || '/';
               navigate(target, { replace: true });
             }}
           />
         </div>
+          </>
+        )}
 
         {/* Footer / Create Account Link */}
         <div className="mt-8 pt-6 border-t border-neutral-200 dark:border-neutral-800 text-center text-xs text-[#606060] dark:text-[#aaaaaa]">

@@ -11,11 +11,21 @@ import {
   ChevronDown,
   Loader2,
   RefreshCw,
-  Languages
+  Languages,
+  X
 } from 'lucide-react';
-import { useAuth } from '../../context/AuthContext';
+import { useAuth } from '../../hooks/useAuth';
 import commentService from '../../services/commentService';
 import socketService from '../../services/socketService';
+import {
+  DEFAULT_SUPPORTED_LANGUAGES,
+  detectBrowserLanguage,
+  getLanguageMeta,
+  loadGuestPreferredLanguage,
+  saveGuestPreferredLanguage,
+  isLangSuggestionDismissed,
+  dismissLangSuggestion
+} from '../../utils/languagePreferences';
 import CommentInput from './CommentInput';
 import CommentItem from './CommentItem';
 
@@ -31,7 +41,7 @@ export default function CommentSection({
   contentId,
   commentsCount = 0
 }) {
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, updateProfile } = useAuth();
 
   const [comments, setComments] = useState([]);
   const [totalComments, setTotalComments] = useState(commentsCount);
@@ -43,9 +53,20 @@ export default function CommentSection({
   const [isSortOpen, setIsSortOpen] = useState(false);
   const [error, setError] = useState(null);
 
-  // Language configuration from backend
-  const [supportedLanguages, setSupportedLanguages] = useState([]);
+  // Language configuration from backend + browser/session persistence
+  const [supportedLanguages, setSupportedLanguages] = useState(DEFAULT_SUPPORTED_LANGUAGES);
   const [defaultLanguage, setDefaultLanguage] = useState('en');
+  const [preferredLanguage, setPreferredLanguage] = useState(() =>
+    (user?.preferredLanguage || loadGuestPreferredLanguage(DEFAULT_SUPPORTED_LANGUAGES) || 'en').toLowerCase()
+  );
+  const [savingLang, setSavingLang] = useState(false);
+  const [showLangSuggestion, setShowLangSuggestion] = useState(() => !isLangSuggestionDismissed());
+
+  useEffect(() => {
+    if (isAuthenticated && user?.preferredLanguage) {
+      setPreferredLanguage(user.preferredLanguage.toLowerCase());
+    }
+  }, [isAuthenticated, user?.preferredLanguage]);
 
   useEffect(() => {
     if (commentsCount !== undefined && commentsCount !== null) {
@@ -239,8 +260,32 @@ export default function CommentSection({
     }
   };
 
+  const handleChangePreferredLanguage = async (nextLang) => {
+    const normalized = String(nextLang || 'en').toLowerCase();
+    setPreferredLanguage(normalized);
+    saveGuestPreferredLanguage(normalized);
+    setShowLangSuggestion(false);
+    dismissLangSuggestion();
+    if (isAuthenticated && updateProfile) {
+      setSavingLang(true);
+      try {
+        await updateProfile({ preferredLanguage: normalized });
+      } catch {
+        // local preference stays active even if offline
+      } finally {
+        setSavingLang(false);
+      }
+    }
+  };
+
   const activeSortLabel = SORT_OPTIONS.find((s) => s.value === sort)?.label || 'Most relevant';
-  const activeLangCode = (user?.preferredLanguage || defaultLanguage || 'en').toUpperCase();
+  const browserSuggestedLang = detectBrowserLanguage(supportedLanguages);
+  const showSuggestionBanner =
+    showLangSuggestion &&
+    browserSuggestedLang &&
+    browserSuggestedLang !== preferredLanguage &&
+    preferredLanguage === 'en';
+  const suggestedMeta = getLanguageMeta(browserSuggestedLang, supportedLanguages);
 
   return (
     <div className="w-full mt-6 pt-6 border-t border-neutral-200 dark:border-neutral-800">
@@ -292,15 +337,34 @@ export default function CommentSection({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 text-xs text-neutral-500">
+        <div className="flex items-center flex-wrap gap-2 text-xs text-neutral-500">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300">
+            <Languages className="w-3.5 h-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+            <label htmlFor="watch-comment-lang" className="sr-only">
+              Preferred translation language
+            </label>
+            <select
+              id="watch-comment-lang"
+              aria-label="Preferred translation language"
+              value={preferredLanguage}
+              disabled={savingLang}
+              onChange={(e) => handleChangePreferredLanguage(e.target.value)}
+              className="bg-transparent text-xs font-medium text-[#0f0f0f] dark:text-[#f1f1f1] focus:outline-none cursor-pointer"
+            >
+              {supportedLanguages.map((lang) => (
+                <option key={lang.code} value={lang.code} className="dark:bg-neutral-900">
+                  {lang.name} ({lang.nativeName})
+                </option>
+              ))}
+            </select>
+          </div>
           {isAuthenticated && (
             <Link
               to="/profile"
-              title="Change preferred translation language"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-300 transition"
+              title="Account language & notification settings"
+              className="hidden sm:inline-flex items-center px-2 py-1 rounded-full hover:bg-neutral-100 dark:hover:bg-neutral-800 text-[11px] text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200 transition"
             >
-              <Languages className="w-3.5 h-3.5" />
-              <span>Translate lang: {activeLangCode}</span>
+              Settings
             </Link>
           )}
           <button
@@ -314,6 +378,34 @@ export default function CommentSection({
           </button>
         </div>
       </div>
+
+      {showSuggestionBanner && (
+        <div className="mb-4 px-3.5 py-2 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-900/50 flex items-center justify-between gap-2 text-xs text-blue-800 dark:text-blue-300">
+          <span>
+            Translate comments to your browser language <strong>{suggestedMeta.name} ({suggestedMeta.nativeName})</strong>?
+          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleChangePreferredLanguage(browserSuggestedLang)}
+              className="px-2.5 py-1 rounded-full bg-blue-600 text-white font-semibold hover:bg-blue-700 transition"
+            >
+              Use {suggestedMeta.name}
+            </button>
+            <button
+              type="button"
+              aria-label="Dismiss language suggestion"
+              onClick={() => {
+                setShowLangSuggestion(false);
+                dismissLangSuggestion();
+              }}
+              className="p-1 rounded-full hover:bg-blue-100 dark:hover:bg-blue-900/50"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Top Comment Input */}
       <div className="mb-8">
@@ -368,6 +460,7 @@ export default function CommentSection({
               comment={comment}
               contentType={contentType}
               contentId={contentId}
+              preferredLanguage={preferredLanguage}
               defaultLanguage={defaultLanguage}
               supportedLanguages={supportedLanguages}
               onCommentDeleted={handleDeleteComment}

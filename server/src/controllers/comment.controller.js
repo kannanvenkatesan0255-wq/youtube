@@ -23,8 +23,8 @@ const { config } = require('../config/env');
 const { createNotification } = require('../services/notification.service');
 const { emitToContent } = require('../services/socket.service');
 const { recordEvent } = require('../services/analytics.service');
-const { detectLanguage, getSupportedLanguages } = require('../services/language.service');
-const { translateText } = require('../services/translation.service');
+const { detectLanguage, detectLanguageDetailed, getSupportedLanguages } = require('../services/language.service');
+const { translateText, invalidateTranslationCacheForText } = require('../services/translation.service');
 const { evaluateCommentSafety, logAutomatedSafetyEvent } = require('../services/contentSafety.service');
 const { getCaptchaStatus, recordSuspiciousAttempt, verifyCaptchaToken } = require('../services/captcha.service');
 const { processCommentMentions } = require('../services/mention.service');
@@ -114,6 +114,11 @@ const sanitizeCommentForOutput = (c, currentUser = null, limits = null) => {
     !isDeleted &&
     ((isAuthor && ageMs <= deleteMins * 60 * 1000) || isPrivileged);
 
+  const langMeta =
+    !isDeleted && !isRemovedByModerator
+      ? detectLanguageDetailed(displayContent)
+      : { hasTranslatableText: false, isMixed: false, isUncertain: false, isThanglish: false };
+
   // Build sanitized response keeping all expected legacy fields
   return {
     _id: c._id,
@@ -121,6 +126,10 @@ const sanitizeCommentForOutput = (c, currentUser = null, limits = null) => {
     text: displayContent,
     originalContent: isDeleted || isRemovedByModerator ? undefined : displayContent,
     detectedLanguage: c.detectedLanguage || 'en',
+    hasTranslatableText: langMeta.hasTranslatableText,
+    isMixedLanguage: langMeta.isMixed,
+    isUncertainLanguage: langMeta.isUncertain,
+    isThanglish: langMeta.isThanglish,
     contentType: c.contentType,
     contentId: c.contentId,
     video: c.video,
@@ -992,6 +1001,18 @@ const updateComment = async (req, res, next) => {
       );
     }
 
+    // Invalidate stale TranslationCache for old wording if no other active comment shares it
+    if (previousText.trim() !== text.trim()) {
+      const stillInUse = await Comment.exists({
+        content: previousText,
+        isDeleted: { $ne: true },
+        _id: { $ne: commentId }
+      });
+      if (!stillInUse) {
+        await invalidateTranslationCacheForText(previousText);
+      }
+    }
+
     // Record immutable edit history
     await CommentEditHistory.create({
       comment: existing._id,
@@ -1169,6 +1190,7 @@ const translateComment = async (req, res, next) => {
   try {
     const { commentId } = req.params;
     const targetLanguage = req.targetLanguage;
+    const force = Boolean(req.body?.force || req.query?.force === 'true' || req.query?.force === '1');
 
     const comment = await Comment.findById(commentId).lean();
     if (!comment) {
@@ -1179,10 +1201,18 @@ const translateComment = async (req, res, next) => {
       return next(new ApiError(400, 'Deleted or removed comments cannot be translated.'));
     }
 
+    // Enforce target Video / Short visibility so private video comments cannot leak via /translate
+    const targetType = comment.contentType || (comment.short ? 'Short' : 'Video');
+    const targetId = comment.contentId || comment.video || comment.short;
+    if (targetId) {
+      await getTargetContent(targetType, targetId, req.user);
+    }
+
     const result = await translateText({
       text: comment.content,
       sourceLanguage: comment.detectedLanguage || 'auto',
-      targetLanguage
+      targetLanguage,
+      force
     });
 
     return res.status(200).json(

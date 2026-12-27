@@ -23,11 +23,14 @@ export const SearchSuggestionsDropdown = ({
   const handleItemClick = (e, item) => {
     e.preventDefault();
     e.stopPropagation();
-    if (item.type === 'channel' && item.handle) {
-      navigate(`/@${item.handle}`);
-    } else {
-      onSelectSuggestion(item.text);
+    if (item.type === 'channel') {
+      const target = item.id || (item.handle ? (item.handle.startsWith('@') ? item.handle : `@${item.handle}`) : '');
+      if (target) {
+        navigate(`/channel/${encodeURIComponent(target)}`);
+        return;
+      }
     }
+    onSelectSuggestion(item.text);
   };
 
   const handleDelete = (e, item) => {
@@ -85,7 +88,7 @@ export const SearchSuggestionsDropdown = ({
                   </span>
                   {item.type === 'channel' && item.handle && (
                     <span className="text-xs text-neutral-500 dark:text-neutral-400">
-                      @{item.handle}
+                      {item.handle.startsWith('@') ? item.handle : `@${item.handle}`}
                     </span>
                   )}
                 </div>

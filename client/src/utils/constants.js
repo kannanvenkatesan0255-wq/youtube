@@ -5,21 +5,20 @@
 
 export const CATEGORIES = [
   'All',
-  'Gaming',
   'Music',
+  'Gaming',
+  'Technology',
+  'Education',
+  'Entertainment',
+  'Sports',
   'Web Development',
   'JavaScript',
   'React',
   'Node.js',
   'Podcasts',
-  'Artificial Intelligence',
-  'Computer Science',
-  'Live',
-  'Cloud Computing',
-  'UI/UX Design',
   'Recently uploaded',
-  'Watched',
-  'New to you'
+  'New to you',
+  'Watched'
 ];
 
 export const THEME_MODES = {

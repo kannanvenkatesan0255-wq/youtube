@@ -7,6 +7,14 @@ const WatchHistory = require('../models/WatchHistory');
 const Subscription = require('../models/Subscription');
 const { VIDEO_VISIBILITY, VIDEO_PROCESSING_STATUS } = require('../constants/appConstants');
 
+const escapeRegExp = (value = '') => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const FEED_SPECIAL_CATEGORIES = Object.freeze({
+  RECENTLY_UPLOADED: 'recently uploaded',
+  NEW_TO_YOU: 'new to you',
+  WATCHED: 'watched'
+});
+
 /**
  * Get Personalized or General Video Recommendations
  */
@@ -19,26 +27,79 @@ const getRecommendations = async ({
   const parsedPage = Math.max(1, parseInt(page, 10) || 1);
   const parsedLimit = Math.min(50, Math.max(1, parseInt(limit, 10) || 20));
   const skip = (parsedPage - 1) * parsedLimit;
+  const trimmedCategory = typeof category === 'string' ? category.trim() : 'All';
+  const normalizedCategory = trimmedCategory.toLowerCase();
 
   // Base filter for candidate videos
   const baseFilter = {
     visibility: VIDEO_VISIBILITY.PUBLIC,
-    processingStatus: VIDEO_PROCESSING_STATUS.READY
+    processingStatus: VIDEO_PROCESSING_STATUS.READY,
+    moderationStatus: { $ne: 'removed' }
   };
 
-  if (category && category !== 'All') {
-    baseFilter.category = new RegExp(`^${category}$`, 'i');
+  const isSpecialFeed =
+    normalizedCategory === FEED_SPECIAL_CATEGORIES.RECENTLY_UPLOADED ||
+    normalizedCategory === FEED_SPECIAL_CATEGORIES.NEW_TO_YOU ||
+    normalizedCategory === FEED_SPECIAL_CATEGORIES.WATCHED;
+
+  if (trimmedCategory && normalizedCategory !== 'all' && !isSpecialFeed) {
+    baseFilter.category = new RegExp(`^${escapeRegExp(trimmedCategory)}$`, 'i');
   }
 
-  // If user is not authenticated or has no history, return trending/top-performing videos
+  // Handle "Recently uploaded" uniformly with chronological sort
+  if (normalizedCategory === FEED_SPECIAL_CATEGORIES.RECENTLY_UPLOADED) {
+    const [total, videos] = await Promise.all([
+      Video.countDocuments(baseFilter),
+      Video.find(baseFilter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(parsedLimit)
+        .populate('channel', 'name handle avatar subscribersCount isVerified')
+        .populate('owner', 'name username avatar')
+    ]);
+    const pages = Math.ceil(total / parsedLimit) || 1;
+    return {
+      videos,
+      pagination: {
+        page: parsedPage,
+        limit: parsedLimit,
+        total,
+        pages,
+        hasMore: parsedPage < pages
+      }
+    };
+  }
+
+  // Handle "Watched" special chip cleanly (requires user history)
+  if (normalizedCategory === FEED_SPECIAL_CATEGORIES.WATCHED && !user) {
+    return {
+      videos: [],
+      pagination: {
+        page: parsedPage,
+        limit: parsedLimit,
+        total: 0,
+        pages: 1,
+        hasMore: false
+      }
+    };
+  }
+
+  // If user is not authenticated, return trending/top-performing videos
   if (!user) {
-    const total = await Video.countDocuments(baseFilter);
-    const videos = await Video.find(baseFilter)
-      .sort({ views: -1, createdAt: -1 })
-      .skip(skip)
-      .limit(parsedLimit)
-      .populate('channel', 'name handle avatar subscribersCount')
-      .populate('owner', 'username fullName avatar');
+    const sortOrder =
+      normalizedCategory === FEED_SPECIAL_CATEGORIES.NEW_TO_YOU
+        ? { createdAt: -1 }
+        : { views: -1, createdAt: -1 };
+    const [total, videos] = await Promise.all([
+      Video.countDocuments(baseFilter),
+      Video.find(baseFilter)
+        .sort(sortOrder)
+        .skip(skip)
+        .limit(parsedLimit)
+        .populate('channel', 'name handle avatar subscribersCount isVerified')
+        .populate('owner', 'name username avatar')
+    ]);
+    const pages = Math.ceil(total / parsedLimit) || 1;
 
     return {
       videos,
@@ -46,7 +107,8 @@ const getRecommendations = async ({
         page: parsedPage,
         limit: parsedLimit,
         total,
-        pages: Math.ceil(total / parsedLimit) || 1
+        pages,
+        hasMore: parsedPage < pages
       }
     };
   }
@@ -55,7 +117,7 @@ const getRecommendations = async ({
   // 1. Gather watched video IDs to avoid recommending already-completed videos on page 1
   const historyEntries = await WatchHistory.find({ user: user._id, contentType: 'Video' })
     .sort({ lastWatchedAt: -1 })
-    .limit(30)
+    .limit(50)
     .populate('video', 'category tags channel');
 
   const watchedVideoIds = [];
@@ -74,6 +136,30 @@ const getRecommendations = async ({
     }
   });
 
+  if (normalizedCategory === FEED_SPECIAL_CATEGORIES.WATCHED) {
+    if (watchedVideoIds.length === 0) {
+      return {
+        videos: [],
+        pagination: { page: parsedPage, limit: parsedLimit, total: 0, pages: 1, hasMore: false }
+      };
+    }
+    const watchedFilter = { ...baseFilter, _id: { $in: watchedVideoIds } };
+    const [total, videos] = await Promise.all([
+      Video.countDocuments(watchedFilter),
+      Video.find(watchedFilter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(parsedLimit)
+        .populate('channel', 'name handle avatar subscribersCount isVerified')
+        .populate('owner', 'name username avatar')
+    ]);
+    const pages = Math.ceil(total / parsedLimit) || 1;
+    return {
+      videos,
+      pagination: { page: parsedPage, limit: parsedLimit, total, pages, hasMore: parsedPage < pages }
+    };
+  }
+
   // Top preferred category
   const preferredCategories = Object.keys(categoryFreq).sort(
     (a, b) => categoryFreq[b] - categoryFreq[a]
@@ -85,7 +171,11 @@ const getRecommendations = async ({
 
   // If user has preferred category and no explicit category filter was passed
   const query = { ...baseFilter };
-  if (!category || category === 'All') {
+  if (normalizedCategory === FEED_SPECIAL_CATEGORIES.NEW_TO_YOU && watchedVideoIds.length > 0) {
+    query._id = { $nin: watchedVideoIds };
+  }
+
+  if (!trimmedCategory || normalizedCategory === 'all') {
     if (preferredCategories.length > 0 || subscribedChannelIds.length > 0) {
       query.$or = [];
       if (preferredCategories.length > 0) {
@@ -104,14 +194,14 @@ const getRecommendations = async ({
     .sort({ views: -1, createdAt: -1 })
     .skip(skip)
     .limit(parsedLimit * 2)
-    .populate('channel', 'name handle avatar subscribersCount')
-    .populate('owner', 'username fullName avatar');
+    .populate('channel', 'name handle avatar subscribersCount isVerified')
+    .populate('owner', 'name username avatar');
 
   // Score candidates with weights:
   // - Subscribed channel: +40
   // - Preferred category: +25
   // - Tag match: +10 per tag
-  // - Already completed: -50
+  // - Already completed: -30
   // - Recency bonus: up to +15
   const scored = candidateVideos.map((vid) => {
     let score = 10;
@@ -144,6 +234,7 @@ const getRecommendations = async ({
 
   scored.sort((a, b) => b.score - a.score);
   const paginatedVideos = scored.slice(0, parsedLimit).map((item) => item.video);
+  const pages = Math.ceil(total / parsedLimit) || 1;
 
   return {
     videos: paginatedVideos,
@@ -151,7 +242,8 @@ const getRecommendations = async ({
       page: parsedPage,
       limit: parsedLimit,
       total,
-      pages: Math.ceil(total / parsedLimit) || 1
+      pages,
+      hasMore: parsedPage < pages
     }
   };
 };

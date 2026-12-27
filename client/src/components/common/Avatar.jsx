@@ -2,7 +2,7 @@
  * Reusable Avatar Component
  * YouTube circular profile photo with fallback initials and optional live indicator
  */
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 
 export const Avatar = ({
   src,
@@ -13,6 +13,10 @@ export const Avatar = ({
   className = ''
 }) => {
   const [imageError, setImageError] = useState(!src);
+
+  useEffect(() => {
+    setImageError(!src);
+  }, [src]);
 
   const sizes = {
     xs: 'w-6 h-6 text-[10px]',

@@ -11,6 +11,8 @@ export const ContinueWatchingRow = ({
   items = [],
   onItemRemoved
 }) => {
+  const [brokenThumbs, setBrokenThumbs] = React.useState({});
+
   if (!items || items.length === 0) return null;
 
   const handleDismiss = async (e, entryId) => {
@@ -76,10 +78,14 @@ export const ContinueWatchingRow = ({
               >
                 {/* Thumbnail Container */}
                 <div className="relative aspect-video bg-neutral-200 dark:bg-neutral-800">
-                  {video.thumbnailUrl ? (
+                  {video.thumbnailUrl && !brokenThumbs[entry._id] ? (
                     <img
                       src={video.thumbnailUrl}
                       alt={video.title}
+                      loading="lazy"
+                      onError={() =>
+                        setBrokenThumbs((prev) => ({ ...prev, [entry._id]: true }))
+                      }
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
                     />
                   ) : (

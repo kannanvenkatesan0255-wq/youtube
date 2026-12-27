@@ -161,7 +161,7 @@ const validateVisibilityUpdate = (req, res, next) => {
  * Validate Playback Progress Update
  */
 const validatePlaybackProgress = (req, res, next) => {
-  const { progress, duration } = req.body;
+  const { progress, duration, cumulativeWatchedSeconds, seekedToEnd, isRestart } = req.body;
 
   if (progress === undefined || typeof progress !== 'number' || isNaN(progress) || progress < 0) {
     return next(new ApiError(400, 'Valid progress in seconds (number >= 0) is required.'));
@@ -169,6 +169,21 @@ const validatePlaybackProgress = (req, res, next) => {
 
   if (duration !== undefined && (typeof duration !== 'number' || isNaN(duration) || duration < 0)) {
     return next(new ApiError(400, 'Duration must be a positive number of seconds.'));
+  }
+
+  if (
+    cumulativeWatchedSeconds !== undefined &&
+    (typeof cumulativeWatchedSeconds !== 'number' || isNaN(cumulativeWatchedSeconds) || cumulativeWatchedSeconds < 0)
+  ) {
+    return next(new ApiError(400, 'cumulativeWatchedSeconds must be a non-negative number.'));
+  }
+
+  if (seekedToEnd !== undefined && typeof seekedToEnd !== 'boolean') {
+    return next(new ApiError(400, 'seekedToEnd must be a boolean.'));
+  }
+
+  if (isRestart !== undefined && typeof isRestart !== 'boolean') {
+    return next(new ApiError(400, 'isRestart must be a boolean.'));
   }
 
   next();

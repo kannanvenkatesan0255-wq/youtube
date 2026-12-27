@@ -5,6 +5,7 @@
 const { verifyAccessToken } = require('../utils/token');
 const { ApiError } = require('../utils/apiError');
 const User = require('../models/User');
+const { UserSession } = require('../models/UserSession');
 
 /**
  * Verify JWT Access Token from Cookie or Authorization Header
@@ -42,6 +43,12 @@ const authenticate = async (req, res, next) => {
       return next(new ApiError(401, 'Invalid authentication token.'));
     }
 
+    if (decoded.tokenType === 'pending_otp') {
+      return next(
+        new ApiError(401, 'Additional OTP verification is required before accessing this resource.')
+      );
+    }
+
     // Retrieve active user from database with channel populated
     const user = await User.findById(decoded.id).populate('channel');
 
@@ -53,6 +60,30 @@ const authenticate = async (req, res, next) => {
       return next(
         new ApiError(403, `Account is currently ${user.accountStatus}. Please contact support.`)
       );
+    }
+
+    // Reject revoked or expired tracked sessions immediately
+    if (decoded.sid) {
+      const activeSession = await UserSession.findOne({
+        sessionId: decoded.sid,
+        user: user._id,
+        isRevoked: false,
+        expiresAt: { $gt: new Date() }
+      });
+
+      if (!activeSession) {
+        return next(
+          new ApiError(401, 'This session has been revoked or expired. Please sign in again.')
+        );
+      }
+
+      req.sessionId = decoded.sid;
+      if (Date.now() - new Date(activeSession.lastActiveAt).getTime() > 60 * 1000) {
+        UserSession.updateOne(
+          { _id: activeSession._id },
+          { $set: { lastActiveAt: new Date() } }
+        ).catch(() => {});
+      }
     }
 
     // Attach verified user to request
@@ -82,9 +113,24 @@ const optionalAuthenticate = async (req, res, next) => {
     if (token) {
       try {
         const decoded = verifyAccessToken(token);
-        const user = await User.findById(decoded.id).populate('channel');
-        if (user && user.accountStatus === 'active') {
-          req.user = user;
+        if (decoded.tokenType !== 'pending_otp') {
+          const user = await User.findById(decoded.id).populate('channel');
+          if (user && user.accountStatus === 'active') {
+            if (decoded.sid) {
+              const activeSession = await UserSession.findOne({
+                sessionId: decoded.sid,
+                user: user._id,
+                isRevoked: false,
+                expiresAt: { $gt: new Date() }
+              }).lean();
+              if (activeSession) {
+                req.sessionId = decoded.sid;
+                req.user = user;
+              }
+            } else {
+              req.user = user;
+            }
+          }
         }
       } catch (e) {
         // Ignore invalid/expired token in optional auth

@@ -209,6 +209,22 @@ const videoSchema = new mongoose.Schema(
     cleanupError: {
       type: String,
       default: ''
+    },
+    subtitles: [
+      {
+        language: { type: String, trim: true, lowercase: true, default: 'en' },
+        label: { type: String, trim: true, default: 'English' },
+        url: { type: String, trim: true, default: '' },
+        isDefault: { type: Boolean, default: false }
+      }
+    ],
+    previewThumbnails: {
+      vttUrl: { type: String, default: '' },
+      spriteUrl: { type: String, default: '' },
+      intervalSeconds: { type: Number, default: 10 },
+      width: { type: Number, default: 160 },
+      height: { type: Number, default: 90 },
+      columns: { type: Number, default: 10 }
     }
   },
   {
