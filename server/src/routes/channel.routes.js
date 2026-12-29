@@ -3,6 +3,7 @@
  * VidTube Platform Architecture - Phase 6 Engagement Engine
  */
 const { Router } = require('express');
+const mongoose = require('mongoose');
 const {
   subscribeToChannel,
   unsubscribeFromChannel,
@@ -50,13 +51,16 @@ router.get(
 router.get('/:channelId', async (req, res, next) => {
   try {
     const { channelId } = req.params;
-    let channel;
+    let channel = null;
 
     if (channelId.startsWith('@')) {
       channel = await Channel.findOne({ handle: channelId.toLowerCase() })
         .populate('owner', 'name username avatar publicLocation showLocationPublicly');
-    } else {
+    } else if (mongoose.isValidObjectId(channelId)) {
       channel = await Channel.findById(channelId)
+        .populate('owner', 'name username avatar publicLocation showLocationPublicly');
+    } else {
+      channel = await Channel.findOne({ handle: `@${channelId.toLowerCase()}` })
         .populate('owner', 'name username avatar publicLocation showLocationPublicly');
     }
 

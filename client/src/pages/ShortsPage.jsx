@@ -4,12 +4,11 @@
  * single-video playback focus, comments drawer, and share triggers.
  */
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { ChevronUp, ChevronDown, Check, Loader2, Sparkles } from 'lucide-react';
+import { useParams, useNavigate, Link } from 'react-router-dom';
+import { ChevronUp, ChevronDown, Check, Loader2, Film, AlertCircle, RefreshCw } from 'lucide-react';
 import ShortPlayerItem from '../components/shorts/ShortPlayerItem';
 import ShortsCommentsDrawer from '../components/shorts/ShortsCommentsDrawer';
 import { shortService } from '../services/shortService';
-import { SAMPLE_SHORTS } from '../utils/sampleData';
 
 export const ShortsPage = () => {
   const { shortId } = useParams();
@@ -17,6 +16,8 @@ export const ShortsPage = () => {
 
   const [shorts, setShorts] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [retrySeq, setRetrySeq] = useState(0);
   const [activeIndex, setActiveIndex] = useState(0);
   const [isMuted, setIsMuted] = useState(() => {
     return localStorage.getItem('vidtube_shorts_muted') !== 'false';
@@ -39,29 +40,23 @@ export const ShortsPage = () => {
 
     const loadFeed = async () => {
       try {
+        setError('');
         const res = await shortService.getShortsFeed({ limit: 20 });
         if (!isMounted) return;
 
         const dbShorts = res.data?.shorts || res.data?.data?.shorts || (Array.isArray(res.data) ? res.data : []);
-        if (dbShorts.length > 0) {
-          setShorts(dbShorts);
-          // If URL param specified a particular shortId, jump to it
-          if (shortId) {
-            const foundIdx = dbShorts.findIndex((s) => (s._id || s.id) === shortId);
-            if (foundIdx !== -1) setActiveIndex(foundIdx);
-          }
+        const validShorts = Array.isArray(dbShorts) ? dbShorts : [];
+        setShorts(validShorts);
+        if (shortId && validShorts.length > 0) {
+          const foundIdx = validShorts.findIndex((s) => (s._id || s.id) === shortId);
+          setActiveIndex(foundIdx !== -1 ? foundIdx : 0);
         } else {
-          // Fallback to rich sample shorts
-          setShorts(SAMPLE_SHORTS);
-          if (shortId) {
-            const foundIdx = SAMPLE_SHORTS.findIndex((s) => s.id === shortId);
-            if (foundIdx !== -1) setActiveIndex(foundIdx);
-          }
+          setActiveIndex(0);
         }
       } catch (err) {
         if (!isMounted) return;
-        console.debug('Using sample shorts feed:', err.message);
-        setShorts(SAMPLE_SHORTS);
+        setShorts([]);
+        setError(err?.message || 'Unable to load Shorts feed.');
       } finally {
         if (isMounted) setLoading(false);
       }
@@ -72,7 +67,7 @@ export const ShortsPage = () => {
     return () => {
       isMounted = false;
     };
-  }, [shortId]);
+  }, [shortId, retrySeq]);
 
   /**
    * 2. Synchronize Active Index with Browser URL
@@ -191,6 +186,52 @@ export const ShortsPage = () => {
       <div className="w-full h-[calc(100vh-64px)] flex flex-col items-center justify-center gap-3">
         <Loader2 className="w-10 h-10 text-[#FF0033] animate-spin" />
         <p className="text-sm text-neutral-500 font-medium">Loading VidTube Shorts...</p>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="w-full h-[calc(100vh-64px)] flex flex-col items-center justify-center px-4 text-center gap-3">
+        <AlertCircle className="w-12 h-12 text-[#FF0033]" />
+        <h2 className="text-lg font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">Unable to load Shorts</h2>
+        <p className="text-sm text-neutral-500 max-w-md">{error}</p>
+        <button
+          type="button"
+          onClick={() => setRetrySeq((s) => s + 1)}
+          className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-[#0f0f0f] text-white dark:bg-white dark:text-[#0f0f0f] text-sm font-semibold hover:opacity-90 transition"
+        >
+          <RefreshCw className="w-4 h-4" />
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  if (shorts.length === 0) {
+    return (
+      <div className="w-full h-[calc(100vh-64px)] flex flex-col items-center justify-center px-4 text-center gap-3">
+        <div className="w-14 h-14 rounded-full bg-[#FF0033]/10 text-[#FF0033] flex items-center justify-center">
+          <Film className="w-7 h-7" />
+        </div>
+        <h2 className="text-lg font-bold text-[#0f0f0f] dark:text-[#f1f1f1]">No Shorts available yet</h2>
+        <p className="text-sm text-neutral-500 max-w-md">
+          Upload a vertical short video or explore long-form videos on the Home page.
+        </p>
+        <div className="flex items-center gap-3 mt-1">
+          <Link
+            to="/upload"
+            className="px-4 py-2 rounded-full bg-[#FF0033] text-white text-sm font-semibold hover:bg-[#d9002c] transition"
+          >
+            Upload Short
+          </Link>
+          <Link
+            to="/"
+            className="px-4 py-2 rounded-full bg-neutral-200 dark:bg-neutral-800 text-sm font-semibold hover:opacity-90 transition"
+          >
+            Back to Home
+          </Link>
+        </div>
       </div>
     );
   }

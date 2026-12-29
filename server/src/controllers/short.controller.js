@@ -252,7 +252,8 @@ const getMyShorts = async (req, res, next) => {
     }
 
     if (search && search.trim()) {
-      query.title = { $regex: search.trim(), $options: 'i' };
+      const escapedSearch = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      query.title = { $regex: escapedSearch, $options: 'i' };
     }
 
     const [shorts, total] = await Promise.all([

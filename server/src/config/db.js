@@ -3,7 +3,7 @@
  * VidTube Platform Architecture
  */
 const mongoose = require('mongoose');
-const { config } = require('./env');
+const { config, getSafeMongoTarget } = require('./env');
 const { logger } = require('../utils/logger');
 
 let isConnected = false;
@@ -14,11 +14,14 @@ let connectionError = null;
  */
 const connectDB = async () => {
   if (!config.mongodbUri || config.mongodbUri === 'your_mongodb_connection_string') {
-    logger.warn('MONGODB_URI is not configured in server/.env. Database operations will be deferred until configured.');
+    logger.warn('MONGODB_URI is not configured. Database operations cannot connect.');
     isConnected = false;
     connectionError = 'MONGODB_URI not configured';
     return false;
   }
+
+  const safeTarget = getSafeMongoTarget(config.mongodbUri);
+  logger.info(`Connecting to MongoDB target: ${safeTarget}`);
 
   try {
     const connectionOptions = {
@@ -38,8 +41,12 @@ const connectDB = async () => {
   } catch (error) {
     isConnected = false;
     connectionError = error.message;
-    logger.error('MongoDB connection error:', error.message);
-    logger.warn('VidTube server running in decoupled mode. Provide a valid MONGODB_URI in server/.env to enable live persistence.');
+    logger.error(`MongoDB connection failed (${error.name || 'Error'}${error.code ? ` / ${error.code}` : ''}): ${error.message}`);
+    if (config.isProduction) {
+      logger.error('Troubleshooting MongoDB Atlas on Render: verify MONGODB_URI username/password/cluster, ensure Atlas Network Access allows 0.0.0.0/0 (Render uses dynamic outbound IPs), and confirm the URI has no surrounding quotes.');
+    } else {
+      logger.warn('VidTube server running in decoupled mode. Provide a valid MONGODB_URI in server/.env to enable live persistence.');
+    }
     return false;
   }
 };

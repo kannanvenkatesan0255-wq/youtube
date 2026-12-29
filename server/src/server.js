@@ -3,8 +3,8 @@
  * Bootstraps Database, Express Application, and Server Listeners
  */
 const app = require('./app');
-const { config, validateProductionConfig } = require('./config/env');
-const { connectDB, closeDB } = require('./config/db');
+const { config, validateProductionConfig, getSafeStartupDiagnostics } = require('./config/env');
+const { connectDB, closeDB, getDatabaseStatus } = require('./config/db');
 const { logger } = require('./utils/logger');
 const { initSocket } = require('./services/socket.service');
 const {
@@ -18,19 +18,36 @@ const {
 
 let server;
 
+const exitAfterFlush = (code = 1) => {
+  setTimeout(() => {
+    process.exit(code);
+  }, 50);
+};
+
 const startServer = async () => {
   try {
-    const configErrors = validateProductionConfig();
-    if (configErrors.length > 0) {
-      configErrors.forEach((errMsg) => logger.error(`Production configuration error: ${errMsg}`));
-      process.exit(1);
+    const diag = getSafeStartupDiagnostics();
+    logger.info(
+      `Booting VidTube API [env=${diag.nodeEnv}, port=${diag.port}, mongoTarget=${diag.mongoTarget}, hasMongoUri=${diag.hasMongoUri}, hasJwtSecret=${diag.hasJwtSecret}, hasJwtRefreshSecret=${diag.hasJwtRefreshSecret}, hasClientUrl=${diag.hasClientUrl}, hasCloudinary=${diag.hasCloudinary}, hasSmtp=${diag.hasSmtp}]`
+    );
+
+    const { errors, warnings } = validateProductionConfig();
+    warnings.forEach((warnMsg) => logger.warn(`Production configuration warning: ${warnMsg}`));
+    if (errors.length > 0) {
+      errors.forEach((errMsg) => logger.error(`Production configuration blocker: ${errMsg}`));
+      exitAfterFlush(1);
+      return;
     }
 
     // Attempt database connection
     const dbConnected = await connectDB();
     if (config.isProduction && !dbConnected) {
-      logger.error('Refusing to start production API server without an active MongoDB connection.');
-      process.exit(1);
+      const dbStatus = getDatabaseStatus();
+      logger.error(
+        `Refusing to start production API server without an active MongoDB connection (reason: ${dbStatus.error || 'unknown'}).`
+      );
+      exitAfterFlush(1);
+      return;
     }
 
     // Start HTTP Server
@@ -40,8 +57,15 @@ const startServer = async () => {
       console.log('==================================================');
       logger.info(`Server running in [${config.nodeEnv}] mode on port: ${config.port}`);
       logger.info(`Health check available at: http://localhost:${config.port}/api/health`);
-      logger.info(`Client origin allowed: ${config.clientUrl}`);
+      logger.info(
+        `CORS allowed origins configured: ${config.allowedOrigins.length > 0 ? config.allowedOrigins.join(', ') : '(none set yet)'}`
+      );
       console.log('==================================================\n');
+    });
+
+    server.on('error', (listenError) => {
+      logger.error(`HTTP server listen error (${listenError.code || 'ERR'}): ${listenError.message}`);
+      exitAfterFlush(1);
     });
 
     // Initialize Socket.IO real-time notification engine
@@ -51,8 +75,8 @@ const startServer = async () => {
     startSubscriptionScheduler();
     startMeetingCleanupScheduler();
   } catch (error) {
-    logger.error('Failed to start VidTube server:', error);
-    process.exit(1);
+    logger.error('Failed to start VidTube server:', error?.stack || error?.message || error);
+    exitAfterFlush(1);
   }
 };
 

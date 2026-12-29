@@ -8,10 +8,16 @@ const path = require('path');
 // Load environment variables from .env file
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
-const normalizeOrigin = (url = '') => String(url || '').trim().replace(/\/+$/, '');
+const stripSurroundingQuotes = (val = '') =>
+  String(val || '')
+    .trim()
+    .replace(/^(['"])(.*)\1$/, '$2')
+    .trim();
+
+const normalizeOrigin = (url = '') => stripSurroundingQuotes(url).replace(/\/+$/, '');
 
 const parseOriginsList = (raw = '') =>
-  String(raw || '')
+  stripSurroundingQuotes(raw)
     .split(',')
     .map(normalizeOrigin)
     .filter(Boolean);
@@ -27,19 +33,23 @@ const configuredAllowedOrigins = Array.from(
   ])
 );
 
+const rawMongoUri = stripSurroundingQuotes(process.env.MONGODB_URI || '');
+const rawJwtSecret = stripSurroundingQuotes(process.env.JWT_SECRET || '');
+const rawJwtRefreshSecret = stripSurroundingQuotes(process.env.JWT_REFRESH_SECRET || '');
+
 const config = {
   port: parseInt(process.env.PORT, 10) || 5000,
-  nodeEnv: process.env.NODE_ENV || 'development',
-  isProduction: process.env.NODE_ENV === 'production',
-  mongodbUri: process.env.MONGODB_URI || 'mongodb://localhost:27017/vidtube',
+  nodeEnv: stripSurroundingQuotes(process.env.NODE_ENV || 'development'),
+  isProduction: stripSurroundingQuotes(process.env.NODE_ENV || '') === 'production',
+  mongodbUri: rawMongoUri || 'mongodb://localhost:27017/vidtube',
   clientUrl: primaryClientUrl || 'http://localhost:5173',
   allowedOrigins: configuredAllowedOrigins,
 
   // Authentication & Tokens
-  jwtSecret: process.env.JWT_SECRET || DEV_JWT_ACCESS_FALLBACK,
-  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '15m',
-  jwtRefreshSecret: process.env.JWT_REFRESH_SECRET || DEV_JWT_REFRESH_FALLBACK,
-  jwtRefreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
+  jwtSecret: rawJwtSecret || DEV_JWT_ACCESS_FALLBACK,
+  jwtExpiresIn: stripSurroundingQuotes(process.env.JWT_EXPIRES_IN || '15m'),
+  jwtRefreshSecret: rawJwtRefreshSecret || DEV_JWT_REFRESH_FALLBACK,
+  jwtRefreshExpiresIn: stripSurroundingQuotes(process.env.JWT_REFRESH_EXPIRES_IN || '7d'),
 
   // Cloudinary Media Storage
   cloudinary: {
@@ -250,29 +260,62 @@ const config = {
 };
 
 /**
+ * Safely extract MongoDB host & DB name without ever exposing credentials
+ */
+const getSafeMongoTarget = (uri = config.mongodbUri) => {
+  try {
+    const parsed = new URL(uri);
+    const dbName = parsed.pathname && parsed.pathname !== '/' ? parsed.pathname.slice(1) : 'default';
+    return `${parsed.protocol}//${parsed.host}/${dbName}`;
+  } catch {
+    return 'unparseable_uri';
+  }
+};
+
+/**
+ * Safe boolean-only startup summary (never prints secret values)
+ */
+const getSafeStartupDiagnostics = () => ({
+  nodeEnv: config.nodeEnv,
+  port: config.port,
+  hasMongoUri: Boolean(rawMongoUri && !rawMongoUri.includes('your_mongodb_connection_string')),
+  mongoTarget: getSafeMongoTarget(config.mongodbUri),
+  hasJwtSecret: Boolean(rawJwtSecret && rawJwtSecret !== DEV_JWT_ACCESS_FALLBACK),
+  hasJwtRefreshSecret: Boolean(rawJwtRefreshSecret && rawJwtRefreshSecret !== DEV_JWT_REFRESH_FALLBACK),
+  hasClientUrl: Boolean(stripSurroundingQuotes(process.env.CLIENT_URL || '') || config.allowedOrigins.length > 0),
+  allowedOriginsCount: config.allowedOrigins.length,
+  hasGoogleClientId: config.google.isConfigured,
+  hasCloudinary: config.cloudinary.isConfigured,
+  hasSmtp: config.smtp.isConfigured,
+  hasRazorpay: config.razorpay.isConfigured,
+  translationProvider: config.translation.provider
+});
+
+/**
  * Validate critical production configuration before accepting traffic
  */
 const validateProductionConfig = () => {
-  if (!config.isProduction) return [];
+  if (!config.isProduction) return { errors: [], warnings: [] };
   const errors = [];
+  const warnings = [];
 
   if (
-    !process.env.MONGODB_URI ||
+    !rawMongoUri ||
     config.mongodbUri.includes('your_mongodb_connection_string')
   ) {
-    errors.push('MONGODB_URI must be set to a valid MongoDB Atlas/production URI.');
+    errors.push('MONGODB_URI is missing or still set to placeholder text. Set a valid MongoDB Atlas URI in Render Environment.');
   }
-  if (!process.env.JWT_SECRET || config.jwtSecret === DEV_JWT_ACCESS_FALLBACK) {
-    errors.push('JWT_SECRET must be set to a strong production secret.');
+  if (!rawJwtSecret || config.jwtSecret === DEV_JWT_ACCESS_FALLBACK) {
+    errors.push('JWT_SECRET is missing or using the dev fallback. Set a strong secret in Render Environment.');
   }
-  if (!process.env.JWT_REFRESH_SECRET || config.jwtRefreshSecret === DEV_JWT_REFRESH_FALLBACK) {
-    errors.push('JWT_REFRESH_SECRET must be set to a strong production secret.');
+  if (!rawJwtRefreshSecret || config.jwtRefreshSecret === DEV_JWT_REFRESH_FALLBACK) {
+    errors.push('JWT_REFRESH_SECRET is missing or using the dev fallback. Set a strong secret in Render Environment.');
   }
   if (config.allowedOrigins.length === 0) {
-    errors.push('CLIENT_URL (or ALLOWED_ORIGINS) must be set to your production frontend origin.');
+    warnings.push('CLIENT_URL / ALLOWED_ORIGINS is not set yet. Browser CORS requests from Vercel will be blocked until CLIENT_URL is configured.');
   }
 
-  return errors;
+  return { errors, warnings };
 };
 
-module.exports = { config, validateProductionConfig };
+module.exports = { config, validateProductionConfig, getSafeStartupDiagnostics, getSafeMongoTarget };

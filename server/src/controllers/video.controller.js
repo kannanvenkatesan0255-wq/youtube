@@ -325,7 +325,8 @@ const getMyVideos = async (req, res, next) => {
     }
 
     if (search && search.trim()) {
-      query.title = { $regex: search.trim(), $options: 'i' };
+      const escapedSearch = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      query.title = { $regex: escapedSearch, $options: 'i' };
     }
 
     let sortOptions = { createdAt: -1 };

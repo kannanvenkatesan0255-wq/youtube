@@ -34,7 +34,6 @@ import authService from '../services/authService';
 import recommendationService from '../services/recommendationService';
 import { useAuth } from '../context/AuthContext';
 import { formatViews, formatTimeAgo, formatDuration } from '../utils/formatters';
-import { SAMPLE_VIDEOS } from '../utils/sampleData';
 import {
   getSavedTheaterMode,
   saveTheaterMode,
@@ -109,7 +108,7 @@ export const WatchPage = () => {
       const next = !prev;
       saveAutoplay(next);
       if (user) {
-        authService.updateProfile({ autoplayNext: next }).catch(() => {});
+        authService.updateProfile({ autoplayNext: next }).catch(() => { });
       }
       return next;
     });
@@ -233,22 +232,11 @@ export const WatchPage = () => {
         const res = await recommendationService.getRelated(videoId, { limit: 15 });
         if (!isMounted) return;
 
-        let list = res.data || [];
-
-        // If backend returned fewer than 4 videos, backfill with sample videos
-        if (list.length < 4) {
-          const sampleBackfill = SAMPLE_VIDEOS.filter(
-            (sv) => sv.id !== videoId && !list.some((lv) => (lv._id || lv.id) === sv.id)
-          );
-          list = [...list, ...sampleBackfill];
-        }
-
+        const list = Array.isArray(res?.data) ? res.data : [];
         setRelatedVideos(list);
       } catch {
         if (!isMounted) return;
-        // Fallback to sample videos excluding current video
-        const fallback = SAMPLE_VIDEOS.filter((sv) => sv.id !== videoId);
-        setRelatedVideos(fallback);
+        setRelatedVideos([]);
       } finally {
         if (isMounted) setRelatedLoading(false);
       }
@@ -336,7 +324,7 @@ export const WatchPage = () => {
           keepalive: true,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
-        }).catch(() => {});
+        }).catch(() => { });
         return;
       }
 
@@ -348,7 +336,7 @@ export const WatchPage = () => {
             setWasCompleted(true);
           }
         })
-        .catch(() => {});
+        .catch(() => { });
     },
     [videoId, user, video?.duration, video?.completionThresholdPercent]
   );
@@ -368,7 +356,7 @@ export const WatchPage = () => {
               cumulativeWatchedSeconds: Math.floor(snap.cumulativeWatchedSeconds || 0),
               seekedToEnd: Boolean(snap.seekedToEnd)
             })
-            .catch(() => {});
+            .catch(() => { });
         } else {
           saveGuestProgress(videoId, {
             progress: Math.floor(snap.currentTime),
@@ -656,9 +644,8 @@ export const WatchPage = () => {
 
               {/* Description Body */}
               <div
-                className={`text-neutral-700 dark:text-neutral-300 leading-relaxed whitespace-pre-line ${
-                  isDescriptionExpanded ? '' : 'line-clamp-3'
-                }`}
+                className={`text-neutral-700 dark:text-neutral-300 leading-relaxed whitespace-pre-line ${isDescriptionExpanded ? '' : 'line-clamp-3'
+                  }`}
               >
                 {video.description || 'No description provided by the creator.'}
               </div>
@@ -699,9 +686,8 @@ export const WatchPage = () => {
 
           {/* Right Column: Playlist Queue & Related Video Recommendations */}
           <div
-            className={`w-full space-y-4 px-4 sm:px-0 ${
-              isTheaterMode ? 'lg:col-start-2 lg:row-start-2' : 'lg:col-start-2 lg:row-start-1 lg:row-span-2'
-            }`}
+            className={`w-full space-y-4 px-4 sm:px-0 ${isTheaterMode ? 'lg:col-start-2 lg:row-start-2' : 'lg:col-start-2 lg:row-start-1 lg:row-span-2'
+              }`}
           >
             {/* Playlist Queue Header (if active) */}
             {playlistQueue && (
@@ -758,14 +744,12 @@ export const WatchPage = () => {
                 >
                   <span>Autoplay</span>
                   <span
-                    className={`w-8 h-4 rounded-full relative transition-colors ${
-                      autoplayEnabled ? 'bg-blue-600' : 'bg-neutral-400 dark:bg-neutral-700'
-                    }`}
+                    className={`w-8 h-4 rounded-full relative transition-colors ${autoplayEnabled ? 'bg-blue-600' : 'bg-neutral-400 dark:bg-neutral-700'
+                      }`}
                   >
                     <span
-                      className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition-transform ${
-                        autoplayEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                      }`}
+                      className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition-transform ${autoplayEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                        }`}
                     />
                   </span>
                 </button>
@@ -774,6 +758,10 @@ export const WatchPage = () => {
               {relatedLoading ? (
                 <div className="flex items-center justify-center py-12 text-neutral-400">
                   <Loader2 className="w-6 h-6 animate-spin" />
+                </div>
+              ) : relatedVideos.length === 0 ? (
+                <div className="py-10 px-4 text-center rounded-xl border border-dashed border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500 dark:text-neutral-400">
+                  No related videos available yet.
                 </div>
               ) : (
                 <div className="flex flex-col gap-3">
@@ -792,12 +780,17 @@ export const WatchPage = () => {
                       >
                         {/* Compact Thumbnail (16:9 ratio, fixed 168px width) */}
                         <div className="relative w-40 sm:w-44 flex-shrink-0 aspect-video rounded-xl overflow-hidden bg-neutral-200 dark:bg-neutral-800">
-                          <img
-                            src={rec.thumbnailUrl}
-                            alt={rec.title}
-                            loading="lazy"
-                            className="w-full h-full object-cover group-hover:scale-105 transition duration-200"
-                          />
+                          {rec.thumbnailUrl ? (
+                            <img
+                              src={rec.thumbnailUrl}
+                              alt={rec.title}
+                              loading="lazy"
+                              onError={(e) => {
+                                e.currentTarget.style.display = 'none';
+                              }}
+                              className="w-full h-full object-cover group-hover:scale-105 transition duration-200"
+                            />
+                          ) : null}
                           <DurationBadge durationText={durationFormatted} />
                         </div>
 
@@ -814,7 +807,7 @@ export const WatchPage = () => {
                             {rec.channel?.isVerified && <VerifiedBadge />}
                           </div>
                           <div className="text-[11px] text-neutral-500 mt-0.5">
-                            <span>{formatViews(rec.views || 0)} views</span>
+                            <span>{formatViews(rec.views || 0)}</span>
                             <span className="mx-1">•</span>
                             <span>{formatTimeAgo(rec.publishedAt || rec.createdAt)}</span>
                           </div>

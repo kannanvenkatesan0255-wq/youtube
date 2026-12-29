@@ -29,7 +29,10 @@ if (config.smtp.isConfigured) {
     logger.error('Failed to configure SMTP Transporter:', error.message);
   }
 } else {
-  logger.info('SMTP service in development mode (password resets logged; subscription emails await SMTP configuration).');
+  const modeMsg = config.isProduction
+    ? 'SMTP not configured in production (transactional emails queued/disabled until SMTP_HOST, SMTP_USER, and SMTP_PASS are set).'
+    : 'SMTP service in development mode (password resets logged; subscription emails await SMTP configuration).';
+  logger.info(modeMsg);
 }
 
 const _setEmailTransporterForTest = (customTransporter) => {

@@ -12,11 +12,15 @@ const errorHandler = (err, req, res, next) => {
 
   // Convert generic Error to ApiError if necessary
   if (!isExplicitApiError) {
-    const statusCode = error.statusCode || (error.name === 'ValidationError' ? 400 : 500);
+    const isCastError = error.name === 'CastError';
+    const isValidationError = error.name === 'ValidationError';
+    const statusCode =
+      error.statusCode || (isCastError || isValidationError ? 400 : 500);
+    const rawMessage = isCastError
+      ? 'Invalid resource identifier.'
+      : error.message || 'Internal Server Error';
     const message =
-      config.isProduction && statusCode >= 500
-        ? 'Internal Server Error'
-        : error.message || 'Internal Server Error';
+      config.isProduction && statusCode >= 500 ? 'Internal Server Error' : rawMessage;
     error = new ApiError(statusCode, message, error.errors || [], err.stack);
   }
 
