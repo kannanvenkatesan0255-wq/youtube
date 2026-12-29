@@ -5,6 +5,7 @@
  */
 const nodemailer = require('nodemailer');
 const { config } = require('../config/env');
+const { ApiError } = require('../utils/apiError');
 const { logger } = require('../utils/logger');
 const { EmailJob } = require('../models/EmailJob');
 const { Invoice } = require('../models/Invoice');
@@ -19,6 +20,9 @@ if (config.smtp.isConfigured) {
       host: config.smtp.host,
       port: config.smtp.port,
       secure: config.smtp.port === 465,
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
       auth: {
         user: config.smtp.user,
         pass: config.smtp.pass
@@ -323,14 +327,23 @@ const sendLoginOtpEmail = async ({ to, name, otp, expiresInMinutes = 5, context 
 
   const active = getActiveTransporter();
   if (active) {
-    await active.sendMail({
-      from: config.smtp.from,
-      to,
-      subject,
-      html,
-      text
-    });
-    return { delivered: true, mode: 'smtp' };
+    try {
+      await active.sendMail({
+        from: config.smtp.from,
+        to,
+        subject,
+        html,
+        text
+      });
+      return { delivered: true, mode: 'smtp' };
+    } catch (error) {
+      logger.error('Failed to deliver login security OTP email:', error.message);
+      throw new ApiError(
+        502,
+        'Unable to send the login verification email right now. Please try again shortly.',
+        [{ code: 'SMTP_DELIVERY_FAILED' }]
+      );
+    }
   }
 
   if (!config.isProduction) {
@@ -338,7 +351,12 @@ const sendLoginOtpEmail = async ({ to, name, otp, expiresInMinutes = 5, context 
     return { delivered: false, mode: 'dev_fallback' };
   }
 
-  throw new Error('SMTP email service is not configured for login security OTP delivery.');
+  logger.error('SMTP email service is not configured for login security OTP delivery (missing SMTP_HOST, SMTP_USER, or SMTP_PASS).');
+  throw new ApiError(
+    503,
+    'Login security email verification is temporarily unavailable because SMTP email service is not configured on the server.',
+    [{ code: 'SMTP_NOT_CONFIGURED' }]
+  );
 };
 
 module.exports = {

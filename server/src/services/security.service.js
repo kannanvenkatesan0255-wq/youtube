@@ -667,14 +667,6 @@ const dispatchOtpForChallenge = async ({ challenge, user, channel = 'email', isR
   const otpHash = hashValue(config.security.otpSecret, `${challenge.challengeId}:${otp}`);
   const otpExpiresAt = new Date(now.getTime() + config.security.otpExpiryMinutes * 60 * 1000);
 
-  challenge.selectedChannel = channel;
-  challenge.otpHash = otpHash;
-  challenge.otpExpiresAt = otpExpiresAt;
-  challenge.lastSentAt = now;
-  challenge.sendCount += 1;
-  challenge.attempts = 0; // Fresh code resets wrong-attempt count for the new OTP
-  await challenge.save();
-
   const contextInfo = {
     ipAddress: challenge.deviceSnapshot?.ipAddress || 'Unknown',
     deviceLabel: `${challenge.deviceSnapshot?.browserName || 'Browser'} on ${challenge.deviceSnapshot?.os || 'Unknown OS'}`,
@@ -704,6 +696,15 @@ const dispatchOtpForChallenge = async ({ challenge, user, channel = 'email', isR
       context: contextInfo
     });
   }
+
+  // Persist OTP metadata only after delivery succeeds so failed SMTP attempts don't trigger a false resend cooldown
+  challenge.selectedChannel = channel;
+  challenge.otpHash = otpHash;
+  challenge.otpExpiresAt = otpExpiresAt;
+  challenge.lastSentAt = now;
+  challenge.sendCount += 1;
+  challenge.attempts = 0; // Fresh code resets wrong-attempt count for the new OTP
+  await challenge.save();
 
   return {
     channel,

@@ -517,6 +517,121 @@ async function runTests() {
     assert(histRes.data.data.items.length > 0 && histRes.data.data.pagination.total >= 5);
     console.log('[PASS] Trusted device revocation, trust expiry, session revocation & isolation passed');
 
+    // 8. Production SMTP Misconfiguration / Delivery Failure Handling (Never HTTP 500, Never Bypass OTP)
+    console.log('\n--- 8. Production SMTP Failure Handling & Recovery Check ---');
+    const prevProdFlag = config.isProduction;
+    const prevSmtpHost = config.smtp.host;
+    const prevSmtpUser = config.smtp.user;
+    const prevSmtpPass = config.smtp.pass;
+    const prevGClientId = config.google.clientId;
+    try {
+      config.isProduction = true;
+      config.smtp.host = '';
+      config.smtp.user = '';
+      config.smtp.pass = '';
+      config.google.clientId = 'test-google-client-id.apps.googleusercontent.com';
+      _setEmailTransporterForTest(null);
+      _setGoogleVerifierForTest(async () => ({
+        sub: googleSub,
+        email: googleEmail,
+        email_verified: true,
+        name: 'Google Security User',
+        picture: '',
+        aud: config.google.clientId
+      }));
+
+      activeMockLocation = { city: 'Hyderabad', state: 'Telangana', country: 'India', source: 'ip_geolocation_approx' };
+
+      // 8a. Missing SMTP in production returns 503 SMTP_NOT_CONFIGURED (never 500) and issues NO token
+      const gMissingSmtp = await client.post(
+        '/auth/google',
+        { credential: 'mock-token' },
+        { headers: { 'User-Agent': FIREFOX_WIN_UA, 'X-Device-Id': `g-nosmtp-${stamp}` } }
+      );
+      assert.strictEqual(gMissingSmtp.status, 503, `Expected 503 when SMTP missing in production, got ${gMissingSmtp.status}`);
+      assert.strictEqual(gMissingSmtp.data.errors?.[0]?.code, 'SMTP_NOT_CONFIGURED');
+      assert(!gMissingSmtp.data.data?.accessToken, 'Must never issue accessToken without OTP verification');
+
+      const pwMissingSmtp = await client.post(
+        '/auth/login',
+        { identifier: userEmail, password: userPass },
+        { headers: { 'User-Agent': IPHONE_SAFARI_UA, 'X-Device-Id': `pw-nosmtp-${stamp}` } }
+      );
+      assert.strictEqual(pwMissingSmtp.status, 503, `Expected 503 on password login when SMTP missing in production, got ${pwMissingSmtp.status}`);
+      assert.strictEqual(pwMissingSmtp.data.errors?.[0]?.code, 'SMTP_NOT_CONFIGURED');
+      assert(!pwMissingSmtp.data.data?.accessToken, 'Password login must not issue accessToken when OTP fails');
+
+      // 8b. Failing SMTP sendMail returns 502 SMTP_DELIVERY_FAILED and does NOT consume resend cooldown
+      _setEmailTransporterForTest({
+        sendMail: async () => {
+          throw new Error('535 5.7.8 Username and Password not accepted');
+        }
+      });
+      const gBadSmtp = await client.post(
+        '/auth/google',
+        { credential: 'mock-token' },
+        { headers: { 'User-Agent': FIREFOX_WIN_UA, 'X-Device-Id': `g-badsmtp-${stamp}` } }
+      );
+      assert.strictEqual(gBadSmtp.status, 502, `Expected 502 on SMTP transport failure, got ${gBadSmtp.status}`);
+      assert.strictEqual(gBadSmtp.data.errors?.[0]?.code, 'SMTP_DELIVERY_FAILED');
+
+      // 8c. Recovering SMTP allows immediate OTP delivery + verify + refresh + logout cleanly
+      capturedOtpEmails = [];
+      _setEmailTransporterForTest({
+        sendMail: async (mail) => {
+          const otpMatch = String(mail.text || '').match(/(\d{6})/);
+          capturedOtpEmails.push({ to: mail.to, otp: otpMatch ? otpMatch[1] : null });
+          return { messageId: `mock-recovered-${Date.now()}` };
+        }
+      });
+      const gRecovered = await client.post(
+        '/auth/google',
+        { credential: 'mock-token' },
+        { headers: { 'User-Agent': FIREFOX_WIN_UA, 'X-Device-Id': `g-recovered-${stamp}` } }
+      );
+      assert.strictEqual(gRecovered.status, 200);
+      assert.strictEqual(gRecovered.data.data.requiresOtp, true);
+      assert.strictEqual(capturedOtpEmails.length, 1);
+
+      const gRecoveredVerify = await client.post('/auth/otp/verify', {
+        pendingToken: gRecovered.data.data.pendingToken,
+        otp: capturedOtpEmails[0].otp,
+        trustDevice: true
+      });
+      assert.strictEqual(gRecoveredVerify.status, 200);
+      assert(gRecoveredVerify.data.data.accessToken);
+      const refreshCookie = extractCookieValue(gRecoveredVerify.headers['set-cookie'], 'refreshToken');
+      assert(refreshCookie, 'OTP verify sets refreshToken cookie');
+
+      const refreshRes = await client.post(
+        '/auth/refresh',
+        {},
+        { headers: { Cookie: `refreshToken=${refreshCookie}` } }
+      );
+      assert.strictEqual(refreshRes.status, 200);
+      assert(refreshRes.data.data.accessToken);
+
+      const logoutRes = await client.post(
+        '/auth/logout',
+        {},
+        {
+          headers: {
+            Authorization: `Bearer ${refreshRes.data.data.accessToken}`,
+            Cookie: `refreshToken=${refreshCookie}`
+          }
+        }
+      );
+      assert.strictEqual(logoutRes.status, 200);
+      console.log('[PASS] Production SMTP 503/502 error handling, OTP recovery, refresh & logout passed');
+    } finally {
+      config.isProduction = prevProdFlag;
+      config.smtp.host = prevSmtpHost;
+      config.smtp.user = prevSmtpUser;
+      config.smtp.pass = prevSmtpPass;
+      config.google.clientId = prevGClientId;
+      _setGoogleVerifierForTest(null);
+    }
+
     console.log('\nALL SMART LOGIN THEME & SECURITY TESTS PASSED SUCCESSFULLY!\n');
   } finally {
     _setIstClockForTest(null);

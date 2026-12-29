@@ -85,14 +85,20 @@ const config = {
     ]
   },
 
-  // SMTP Email Configuration (Password recovery)
+  // SMTP Email Configuration (Password recovery, login security OTP, transactional email)
   smtp: {
-    host: process.env.SMTP_HOST || '',
-    port: parseInt(process.env.SMTP_PORT, 10) || 587,
-    user: process.env.SMTP_USER || '',
-    pass: process.env.SMTP_PASS || '',
-    from: process.env.SMTP_FROM || 'VidTube Security <noreply@vidtube.com>',
-    isConfigured: Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS)
+    host: stripSurroundingQuotes(process.env.SMTP_HOST || ''),
+    port: parseInt(stripSurroundingQuotes(process.env.SMTP_PORT || ''), 10) || 587,
+    user: stripSurroundingQuotes(process.env.SMTP_USER || ''),
+    pass: stripSurroundingQuotes(process.env.SMTP_PASS || ''),
+    from:
+      stripSurroundingQuotes(process.env.SMTP_FROM || '') ||
+      (stripSurroundingQuotes(process.env.SMTP_USER || '')
+        ? `VidTube Security <${stripSurroundingQuotes(process.env.SMTP_USER || '')}>`
+        : 'VidTube Security <noreply@vidtube.com>'),
+    get isConfigured() {
+      return Boolean(this.host && this.user && this.pass);
+    }
   },
 
   // Multilingual Translation Provider Configuration
@@ -287,6 +293,8 @@ const getSafeStartupDiagnostics = () => ({
   hasGoogleClientId: config.google.isConfigured,
   hasCloudinary: config.cloudinary.isConfigured,
   hasSmtp: config.smtp.isConfigured,
+  smtpHost: config.smtp.host || null,
+  smtpPort: config.smtp.port,
   hasRazorpay: config.razorpay.isConfigured,
   translationProvider: config.translation.provider
 });
@@ -313,6 +321,11 @@ const validateProductionConfig = () => {
   }
   if (config.allowedOrigins.length === 0) {
     warnings.push('CLIENT_URL / ALLOWED_ORIGINS is not set yet. Browser CORS requests from Vercel will be blocked until CLIENT_URL is configured.');
+  }
+  if (!config.smtp.isConfigured) {
+    warnings.push(
+      'SMTP_HOST / SMTP_USER / SMTP_PASS are not fully configured. Login security OTP emails for unrecognized devices/locations will fail with HTTP 503 until SMTP is configured in Render Environment.'
+    );
   }
 
   return { errors, warnings };
