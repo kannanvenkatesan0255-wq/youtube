@@ -299,7 +299,10 @@ const handleRazorpayWebhook = async (req, res, next) => {
   try {
     const signature = req.headers['x-razorpay-signature'];
     const eventIdHeader = req.headers['x-razorpay-event-id'];
-    const rawBody = req.rawBody || JSON.stringify(req.body || {});
+    if (!req.rawBody) {
+      return next(new ApiError(400, 'Raw request body is required for webhook signature verification.'));
+    }
+    const rawBody = req.rawBody;
 
     const result = await processWebhookEvent({
       rawBody,

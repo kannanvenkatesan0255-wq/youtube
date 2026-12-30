@@ -9,7 +9,7 @@ const path = require('path');
 const { config } = require('../config/env');
 const { ApiError } = require('../utils/apiError');
 const { ApiResponse } = require('../utils/apiResponse');
-const { emitToMeeting, emitToUser } = require('../services/socket.service');
+const { emitToMeeting, emitToUser, getIO } = require('../services/socket.service');
 const { Meeting } = require('../models/Meeting');
 const { MeetingParticipant } = require('../models/MeetingParticipant');
 const { MeetingMessage } = require('../models/MeetingMessage');
@@ -469,6 +469,16 @@ const moderationHandler = async (req, res, next) => {
         meetingCode: roomCode,
         reason: 'Removed by meeting host/moderator'
       });
+      const ioInst = getIO();
+      if (ioInst) {
+        const sockets = await ioInst.in(`meeting:${roomCode}`).fetchSockets();
+        sockets.forEach((s) => {
+          if (s.user && s.user._id.toString() === targetUserId.toString()) {
+            s.leave(`meeting:${roomCode}`);
+            s.data?.activeMeetings?.delete(roomCode);
+          }
+        });
+      }
       emitToMeeting(roomCode, 'meeting:peer_left', {
         meetingCode: roomCode,
         userId: targetUserId.toString(),
@@ -483,6 +493,14 @@ const moderationHandler = async (req, res, next) => {
         meetingCode: roomCode,
         endedBy: req.user._id.toString()
       });
+      const ioInst = getIO();
+      if (ioInst) {
+        const sockets = await ioInst.in(`meeting:${roomCode}`).fetchSockets();
+        sockets.forEach((s) => {
+          s.leave(`meeting:${roomCode}`);
+          s.data?.activeMeetings?.delete(roomCode);
+        });
+      }
     } else if (action === 'start_recording' || action === 'stop_recording') {
       emitToMeeting(roomCode, 'meeting:recording_state', {
         meetingCode: roomCode,

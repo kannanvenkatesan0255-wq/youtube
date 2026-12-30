@@ -64,9 +64,9 @@ export const ChannelPage = () => {
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
       {/* Banner */}
-      {channel.bannerUrl ? (
+      {(channel.banner || channel.bannerUrl) ? (
         <div className="h-36 sm:h-48 w-full rounded-2xl overflow-hidden bg-neutral-200 dark:bg-neutral-800">
-          <img src={channel.bannerUrl} alt={channel.name} className="w-full h-full object-cover" />
+          <img src={channel.banner || channel.bannerUrl} alt={channel.name} className="w-full h-full object-cover" />
         </div>
       ) : (
         <div className="h-28 sm:h-36 w-full rounded-2xl bg-gradient-to-r from-neutral-900 via-neutral-800 to-[#FF0033]/80" />

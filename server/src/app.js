@@ -13,6 +13,7 @@ const apiRoutes = require('./routes/api.routes');
 const { requestLogger } = require('./middleware/requestLogger');
 const { notFound } = require('./middleware/notFound');
 const { errorHandler } = require('./middleware/errorHandler');
+const { ApiError } = require('./utils/apiError');
 
 const app = express();
 
@@ -73,7 +74,7 @@ app.use(
         return callback(null, true);
       }
 
-      return callback(new Error(`CORS policy: Origin ${origin} is not allowed.`));
+      return callback(new ApiError(403, `CORS policy: Origin ${origin} is not allowed.`));
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],

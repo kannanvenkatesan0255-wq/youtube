@@ -13,6 +13,7 @@ const { ApiResponse } = require('../utils/apiResponse');
 const { NOTIFICATION_TYPES } = require('../constants/appConstants');
 const { createNotification } = require('../services/notification.service');
 const { recordEvent } = require('../services/analytics.service');
+const { sanitizeVideoListingList } = require('../services/entitlement.service');
 const { logger } = require('../utils/logger');
 
 /**
@@ -347,7 +348,8 @@ const getSubscriptionsFeed = async (req, res, next) => {
     const query = {
       channel: { $in: channelIds },
       visibility: 'public',
-      processingStatus: { $ne: 'failed' }
+      processingStatus: { $ne: 'failed' },
+      moderationStatus: { $ne: 'removed' }
     };
 
     const [videos, total] = await Promise.all([
@@ -361,10 +363,12 @@ const getSubscriptionsFeed = async (req, res, next) => {
       Video.countDocuments(query)
     ]);
 
+    const safeVideos = sanitizeVideoListingList(videos);
+
     return res.status(200).json(
       ApiResponse.success({
-        videos,
-        items: videos,
+        videos: safeVideos,
+        items: safeVideos,
         pagination: {
           page,
           limit,

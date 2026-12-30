@@ -151,6 +151,7 @@ export const AdminUsersPage = () => {
             <option value="">All Roles</option>
             <option value="user">User</option>
             <option value="creator">Creator</option>
+            <option value="moderator">Moderator</option>
             <option value="admin">Admin</option>
             <option value="super_admin">Super Admin</option>
           </select>
@@ -402,6 +403,7 @@ export const AdminUsersPage = () => {
                 >
                   <option value="user">User (Standard Consumer)</option>
                   <option value="creator">Creator (Studio Publishing Rights)</option>
+                  <option value="moderator">Moderator (Reports &amp; Comment Moderation)</option>
                   <option value="admin">Admin (Moderation & Safety Access)</option>
                   <option value="super_admin">Super Admin (Unrestricted System Root)</option>
                 </select>

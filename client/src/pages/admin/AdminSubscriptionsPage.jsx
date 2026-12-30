@@ -208,7 +208,10 @@ export const AdminSubscriptionsPage = () => {
   const handleDownloadInvoice = async (invoice) => {
     try {
       const res = await membershipService.downloadInvoicePdf(invoice._id);
-      const blob = new Blob([res.data], { type: 'application/pdf' });
+      const blob =
+        res instanceof Blob
+          ? res
+          : new Blob([res?.data || res], { type: 'application/pdf' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;

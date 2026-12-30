@@ -52,6 +52,7 @@ export const AnnouncementBanner = () => {
           bg: 'bg-red-500/15 border-red-500/30 text-red-900 dark:text-red-200',
           icon: <Wrench className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
         };
+      case 'update':
       case 'feature':
         return {
           bg: 'bg-emerald-500/15 border-emerald-500/30 text-emerald-900 dark:text-emerald-200',

@@ -203,6 +203,11 @@ export const PlaylistsPage = () => {
         <SaveToPlaylistModal
           isOpen={isModalOpen}
           onClose={() => setIsModalOpen(false)}
+          onCreated={(created) => {
+            if (created) {
+              setPlaylists((prev) => [created, ...prev]);
+            }
+          }}
         />
       )}
     </div>

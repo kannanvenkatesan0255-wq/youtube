@@ -253,30 +253,34 @@ const enforceCommentingEligibility = async (req) => {
  * @desc    Return supported languages & public translation/CAPTCHA capabilities
  * @access  Public
  */
-const getLanguagesConfig = async (req, res) => {
-  const captchaState = req.user
-    ? await getCaptchaStatus(req.user._id, req.ip)
-    : await getCaptchaStatus(null, req.ip);
+const getLanguagesConfig = async (req, res, next) => {
+  try {
+    const captchaState = req.user
+      ? await getCaptchaStatus(req.user._id, req.ip)
+      : await getCaptchaStatus(null, req.ip);
 
-  return res.status(200).json(
-    ApiResponse.success({
-      languages: getSupportedLanguages(),
-      defaultLanguage: config.translation.defaultLanguage,
-      translation: {
-        provider: config.translation.provider,
-        configured:
-          config.translation.provider === 'mymemory' ||
-          Boolean(config.translation.apiKey) ||
-          Boolean(config.translation.libreTranslateUrl)
-      },
-      captcha: {
-        provider: config.captcha.provider,
-        siteKey: config.captcha.siteKey || '',
-        configured: config.captcha.isConfigured,
-        required: captchaState.required
-      }
-    })
-  );
+    return res.status(200).json(
+      ApiResponse.success({
+        languages: getSupportedLanguages(),
+        defaultLanguage: config.translation.defaultLanguage,
+        translation: {
+          provider: config.translation.provider,
+          configured:
+            config.translation.provider === 'mymemory' ||
+            Boolean(config.translation.apiKey) ||
+            Boolean(config.translation.libreTranslateUrl)
+        },
+        captcha: {
+          provider: config.captcha.provider,
+          siteKey: config.captcha.siteKey || '',
+          configured: config.captcha.isConfigured,
+          required: captchaState.required
+        }
+      })
+    );
+  } catch (error) {
+    next(error);
+  }
 };
 
 /**

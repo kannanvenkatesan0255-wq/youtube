@@ -27,7 +27,8 @@
     "test:razorpay": "node src/tests/razorpay_payment_flow.test.js",
     "test:google-auth": "node src/tests/google_auth.test.js",
     "test:security": "node src/tests/smart_theme_security.test.js",
-    "test:meetings": "node src/tests/meetings.test.js"
+    "test:meetings": "node src/tests/meetings.test.js",
+    "test:audit": "node src/tests/audit_regressions.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

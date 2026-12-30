@@ -778,17 +778,25 @@ const updateStudioContent = async (channelId, contentId, updateData) => {
 
   const { title, description, visibility, tags, soundTitle } = updateData;
 
-  if (title !== undefined) doc.title = title.trim();
-  if (description !== undefined) doc.description = description.trim();
+  if (title !== undefined) doc.title = String(title).trim();
+  if (description !== undefined) doc.description = String(description).trim();
   if (visibility !== undefined) {
+    if (doc.moderationStatus === 'removed' && visibility !== 'private') {
+      throw new ApiError(403, 'This content was removed by moderation and cannot be republished.');
+    }
     doc.visibility = visibility;
     doc.isPublished = visibility !== 'private';
   }
   if (tags !== undefined) {
-    doc.tags = Array.isArray(tags) ? tags : tags.split(',').map((t) => t.trim()).filter(Boolean);
+    doc.tags = Array.isArray(tags)
+      ? tags.map((t) => String(t).trim()).filter(Boolean)
+      : String(tags || '')
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean);
   }
   if (!isVideo && soundTitle !== undefined) {
-    doc.soundTitle = soundTitle.trim();
+    doc.soundTitle = String(soundTitle).trim();
   }
 
   await doc.save();
@@ -819,17 +827,34 @@ const deleteStudioContent = async (channelId, contentId) => {
     throw new ApiError(404, 'Content not found or you do not have permission to delete it.');
   }
 
-  // Purge Cloudinary assets
+  // Purge Cloudinary assets (video + thumbnail)
   if (doc.publicId) {
     await deleteCloudinaryAsset(doc.publicId, 'video').catch((err) => {
       logger.warn(`Failed to delete Cloudinary asset [${doc.publicId}]: ${err.message}`);
     });
   }
+  if (doc.thumbnailPublicId) {
+    await deleteCloudinaryAsset(doc.thumbnailPublicId, 'image').catch((err) => {
+      logger.warn(`Failed to delete Cloudinary thumbnail [${doc.thumbnailPublicId}]: ${err.message}`);
+    });
+  }
 
   if (isVideo) {
     await Video.findByIdAndDelete(contentId);
+    if (doc.processingStatus === 'ready') {
+      await Channel.findOneAndUpdate(
+        { _id: channelId, videosCount: { $gt: 0 } },
+        { $inc: { videosCount: -1 } }
+      );
+    }
   } else {
     await Short.findByIdAndDelete(contentId);
+    if (doc.processingStatus === 'ready') {
+      await Channel.findOneAndUpdate(
+        { _id: channelId, shortsCount: { $gt: 0 } },
+        { $inc: { shortsCount: -1 } }
+      );
+    }
   }
 
   // Delete associated comments and likes
@@ -852,6 +877,13 @@ const getStudioComments = async (channelId, { contentId, contentType, page = 1, 
   let contentFilter = {};
 
   if (contentId) {
+    const [ownedVideo, ownedShort] = await Promise.all([
+      Video.findOne({ _id: contentId, channel: channelId }).select('_id').lean(),
+      Short.findOne({ _id: contentId, channel: channelId }).select('_id').lean()
+    ]);
+    if (!ownedVideo && !ownedShort) {
+      throw new ApiError(403, 'Content not found for your channel.');
+    }
     contentFilter = { $or: [{ video: contentId }, { short: contentId }] };
   } else {
     // Collect all owned video and short IDs
@@ -963,14 +995,21 @@ const updateChannelCustomization = async (channelId, userId, updateData) => {
 
   if (name !== undefined) channel.name = name.trim();
   if (handle !== undefined) {
-    const cleanHandle = handle.trim().replace(/^@+/, '');
-    // Check uniqueness if changed
-    if (cleanHandle !== channel.handle) {
-      const existing = await Channel.findOne({ handle: cleanHandle, _id: { $ne: channelId } });
+    const rawClean = String(handle).trim().replace(/^@+/, '').toLowerCase();
+    const formattedHandle = rawClean ? `@${rawClean}` : '';
+    if (!formattedHandle) {
+      throw new ApiError(400, 'Channel handle cannot be empty.');
+    }
+    // Check uniqueness across both @handle and bare handle forms
+    if (formattedHandle !== channel.handle && rawClean !== channel.handle) {
+      const existing = await Channel.findOne({
+        handle: { $in: [formattedHandle, rawClean] },
+        _id: { $ne: channelId }
+      });
       if (existing) {
         throw new ApiError(409, 'This channel handle is already taken.');
       }
-      channel.handle = cleanHandle;
+      channel.handle = formattedHandle;
     }
   }
   if (description !== undefined) channel.description = description.trim();

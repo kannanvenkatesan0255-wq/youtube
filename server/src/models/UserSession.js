@@ -73,8 +73,7 @@ const userSessionSchema = new mongoose.Schema(
     },
     expiresAt: {
       type: Date,
-      required: true,
-      index: true
+      required: true
     },
     isRevoked: {
       type: Boolean,
@@ -96,6 +95,7 @@ const userSessionSchema = new mongoose.Schema(
 );
 
 userSessionSchema.index({ user: 1, isRevoked: 1, expiresAt: 1 });
+userSessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 const UserSession =
   mongoose.models.UserSession || mongoose.model('UserSession', userSessionSchema);

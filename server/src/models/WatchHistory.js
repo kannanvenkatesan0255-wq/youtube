@@ -70,9 +70,15 @@ const watchHistorySchema = new mongoose.Schema(
   }
 );
 
-// Unique pair user + content with upsert semantics
-watchHistorySchema.index({ user: 1, video: 1 }, { unique: true, sparse: true });
-watchHistorySchema.index({ user: 1, short: 1 }, { unique: true, sparse: true });
+// Partial unique pairs user + content with upsert semantics (avoid null collisions across Video vs Short)
+watchHistorySchema.index(
+  { user: 1, video: 1 },
+  { unique: true, partialFilterExpression: { video: { $type: 'objectId' } } }
+);
+watchHistorySchema.index(
+  { user: 1, short: 1 },
+  { unique: true, partialFilterExpression: { short: { $type: 'objectId' } } }
+);
 watchHistorySchema.index({ user: 1, lastWatchedAt: -1 });
 watchHistorySchema.index({ user: 1, completed: 1, lastWatchedAt: -1 });
 

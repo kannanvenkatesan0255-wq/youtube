@@ -273,7 +273,7 @@ export const AdminAnnouncementsPage = () => {
                     <option value="info">Info (Blue)</option>
                     <option value="warning">Warning (Amber)</option>
                     <option value="critical">Critical (Red)</option>
-                    <option value="feature">Feature Update (Green)</option>
+                    <option value="update">Feature Update (Green)</option>
                     <option value="maintenance">Maintenance (Red)</option>
                   </select>
                 </div>

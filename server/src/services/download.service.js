@@ -733,6 +733,25 @@ const streamAuthorizedVideo = async ({ req, res, sessionId, token }) => {
     throw new ApiError(404, 'Video media file is currently unavailable for download.');
   }
 
+  // HEAD preflight must not mutate download session lifecycle or mark 0 bytes as completed
+  if (req.method === 'HEAD') {
+    res.setHeader('Content-Disposition', `attachment; filename="${session.fileName}"`);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
+    res.setHeader('X-Download-Session', session._id.toString());
+    if (target.type === 'local') {
+      const stat = fs.statSync(target.filePath);
+      res.status(200);
+      res.setHeader('Content-Type', `video/${session.format || 'mp4'}`);
+      res.setHeader('Content-Length', String(stat.size));
+    } else {
+      res.status(200);
+      res.setHeader('Content-Type', `video/${session.format || 'mp4'}`);
+    }
+    res.end();
+    return;
+  }
+
   // Mark session in_progress cleanly
   if (session.status !== DOWNLOAD_STATUS.IN_PROGRESS) {
     session.status = DOWNLOAD_STATUS.IN_PROGRESS;
@@ -1019,7 +1038,11 @@ const updateDownloadProgress = async ({ sessionId, userId, status, downloadedByt
       });
     }
   } else if (status === DOWNLOAD_STATUS.FAILED) {
-    return failSessionAndRollback({ sessionId, userId, reason: reason || 'Client reported failure' });
+    if (session.downloadedBytes === 0 && session.status !== DOWNLOAD_STATUS.COMPLETED) {
+      return failSessionAndRollback({ sessionId, userId, reason: reason || 'Client reported failure' });
+    }
+    session.status = DOWNLOAD_STATUS.FAILED;
+    session.failureReason = reason || 'Client reported failure';
   } else {
     session.status = DOWNLOAD_STATUS.IN_PROGRESS;
     session.startedAt = session.startedAt || new Date();

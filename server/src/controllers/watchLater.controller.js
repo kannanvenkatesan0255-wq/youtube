@@ -7,6 +7,7 @@ const Video = require('../models/Video');
 const { ApiResponse } = require('../utils/apiResponse');
 const { ApiError } = require('../utils/apiError');
 const { VIDEO_VISIBILITY } = require('../constants/appConstants');
+const { sanitizeVideoListingItem } = require('../services/entitlement.service');
 
 /**
  * Helper to retrieve or lazily create user's Watch Later playlist
@@ -45,12 +46,23 @@ const getWatchLater = async (req, res, next) => {
       .populate('owner', 'username fullName avatar')
       .populate({
         path: 'videos.video',
-        select: 'title description thumbnailUrl videoUrl duration views likesCount createdAt channel',
+        select: 'title description thumbnailUrl videoUrl duration views likesCount createdAt channel visibility owner requiredTier isPremium',
         populate: { path: 'channel', select: 'name handle avatar subscribersCount' }
       });
 
     const result = populated.toObject();
-    result.videos = result.videos.filter((item) => item.video != null);
+    result.videos = result.videos
+      .filter((item) => {
+        if (!item.video) return false;
+        if (item.video.visibility === VIDEO_VISIBILITY.PRIVATE) {
+          return item.video.owner?.toString() === req.user._id.toString();
+        }
+        return true;
+      })
+      .map((item) => ({
+        ...item,
+        video: sanitizeVideoListingItem(item.video)
+      }));
 
     if (!result.thumbnailUrl && result.videos.length > 0 && result.videos[0].video) {
       result.thumbnailUrl = result.videos[0].video.thumbnailUrl;
@@ -74,6 +86,10 @@ const addToWatchLater = async (req, res, next) => {
 
     if (!video) {
       throw new ApiError(404, 'Video not found.');
+    }
+
+    if (video.visibility === VIDEO_VISIBILITY.PRIVATE && !video.owner?.equals(req.user._id)) {
+      throw new ApiError(403, 'Cannot add another creator’s private video to Watch Later.');
     }
 
     const playlist = await getOrCreateWatchLater(req.user._id);

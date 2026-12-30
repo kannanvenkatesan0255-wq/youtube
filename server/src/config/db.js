@@ -37,6 +37,9 @@ const connectDB = async () => {
     isConnected = true;
     connectionError = null;
     logger.success(`MongoDB Connected: ${conn.connection.host} / Database: ${conn.connection.name}`);
+    ensureCriticalIndexes().catch((idxErr) => {
+      logger.warn(`Non-fatal index maintenance warning: ${idxErr.message}`);
+    });
     return true;
   } catch (error) {
     isConnected = false;
@@ -86,6 +89,58 @@ const getDatabaseStatus = () => {
 };
 
 /**
+ * Safely upgrade legacy sparse unique indexes to partial indexes and ensure schema indexes
+ * in production (where Mongoose autoIndex is false) without dropping custom Atlas indexes.
+ */
+const ensureCriticalIndexes = async () => {
+  if (mongoose.connection.readyState !== 1) return;
+
+  const partialUpgradeTargets = ['likes', 'watchhistories'];
+  for (const colName of partialUpgradeTargets) {
+    try {
+      const col = mongoose.connection.db.collection(colName);
+      const existing = await col.indexes().catch(() => []);
+      for (const idx of existing) {
+        if (
+          idx.name !== '_id_' &&
+          !idx.partialFilterExpression &&
+          /^user_1_(video|short|comment|contentId)_1/.test(idx.name)
+        ) {
+          await col.dropIndex(idx.name).catch(() => {});
+          logger.info(`Replaced legacy index ${colName}.${idx.name} with partialFilterExpression.`);
+        }
+      }
+    } catch {
+      // Collection may not exist yet on fresh DB
+    }
+  }
+
+  // Upgrade non-TTL expiresAt_1 index on usersessions to TTL index (expireAfterSeconds: 0)
+  try {
+    const sessCol = mongoose.connection.db.collection('usersessions');
+    const sessIdx = await sessCol.indexes().catch(() => []);
+    for (const idx of sessIdx) {
+      if (idx.name === 'expiresAt_1' && idx.expireAfterSeconds === undefined) {
+        await sessCol.dropIndex('expiresAt_1').catch(() => {});
+        logger.info('Replaced legacy usersessions.expiresAt_1 index with TTL index.');
+      }
+    }
+  } catch {
+    // Collection may not exist yet
+  }
+
+  // Create missing unique/TTL/text indexes for all registered models (safe when autoIndex=false)
+  const models = Object.values(mongoose.models);
+  await Promise.all(
+    models.map((m) =>
+      m.createIndexes().catch((err) => {
+        logger.debug(`Index ensure note for ${m.modelName}: ${err.message}`);
+      })
+    )
+  );
+};
+
+/**
  * Close database connection gracefully
  */
 const closeDB = async () => {
@@ -98,6 +153,7 @@ const closeDB = async () => {
 module.exports = {
   connectDB,
   closeDB,
-  getDatabaseStatus
+  getDatabaseStatus,
+  ensureCriticalIndexes
 };
 

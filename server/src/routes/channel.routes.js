@@ -16,6 +16,7 @@ const Channel = require('../models/Channel');
 const Video = require('../models/Video');
 const { ApiError } = require('../utils/apiError');
 const { ApiResponse } = require('../utils/apiResponse');
+const { sanitizeVideoListingList } = require('../services/entitlement.service');
 
 const router = Router();
 
@@ -68,6 +69,10 @@ router.get('/:channelId', async (req, res, next) => {
       return next(new ApiError(404, 'Channel not found.'));
     }
 
+    if (channel.status === 'suspended') {
+      return next(new ApiError(403, 'This channel has been suspended.'));
+    }
+
     const videos = await Video.find({
       channel: channel._id,
       visibility: 'public',
@@ -77,6 +82,8 @@ router.get('/:channelId', async (req, res, next) => {
       .sort({ createdAt: -1 })
       .limit(24)
       .lean();
+
+    const safeVideos = sanitizeVideoListingList(videos);
 
     const channelObj = channel.toObject();
     if (channelObj.owner) {
@@ -92,7 +99,7 @@ router.get('/:channelId', async (req, res, next) => {
       };
     }
 
-    return res.status(200).json(ApiResponse.success({ ...channelObj, videos }));
+    return res.status(200).json(ApiResponse.success({ ...channelObj, videos: safeVideos }));
   } catch (err) {
     next(err);
   }

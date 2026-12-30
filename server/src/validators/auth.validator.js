@@ -155,8 +155,8 @@ const validateChangePassword = (req, res, next) => {
   const { currentPassword, newPassword, confirmNewPassword } = req.body;
   const errors = [];
 
-  if (!currentPassword) {
-    errors.push('Current password is required.');
+  if (currentPassword !== undefined && typeof currentPassword !== 'string') {
+    errors.push('Current password must be a valid string.');
   }
 
   if (!newPassword || typeof newPassword !== 'string') {
@@ -165,7 +165,7 @@ const validateChangePassword = (req, res, next) => {
     errors.push('New password must be at least 8 characters long and contain at least one uppercase letter, one lowercase letter, one number, and one special character.');
   }
 
-  if (currentPassword === newPassword) {
+  if (currentPassword && currentPassword === newPassword) {
     errors.push('New password must be different from current password.');
   }
 

@@ -48,6 +48,7 @@ export const WatchPage = () => {
   const [searchParams] = useSearchParams();
   const listId = searchParams.get('list');
   const listIndex = parseInt(searchParams.get('index'), 10) || 0;
+  const startTimeParam = Math.max(0, parseInt(searchParams.get('t'), 10) || 0);
 
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -140,6 +141,10 @@ export const WatchPage = () => {
         const videoData = res.data?.data || res.data;
         setVideo(videoData);
 
+        if (startTimeParam > 0) {
+          setInitialTime(startTimeParam);
+        }
+
         // Fetch saved watch progress from backend (authenticated) or localStorage (guest)
         if (user) {
           try {
@@ -149,7 +154,7 @@ export const WatchPage = () => {
             if (progData?.completed) {
               setWasCompleted(true);
             }
-            if (progData?.hasHistory && progData.progress > 5 && !progData.completed) {
+            if (startTimeParam <= 0 && progData?.hasHistory && progData.progress > 5 && !progData.completed) {
               setInitialTime(progData.progress);
             }
           } catch (e) {
@@ -159,7 +164,7 @@ export const WatchPage = () => {
           const guestProg = getGuestProgress(videoId);
           if (guestProg?.completed) {
             setWasCompleted(true);
-          } else if (guestProg && guestProg.progress > 5) {
+          } else if (startTimeParam <= 0 && guestProg && guestProg.progress > 5) {
             setInitialTime(guestProg.progress);
           }
         }

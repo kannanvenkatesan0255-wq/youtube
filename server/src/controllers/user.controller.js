@@ -134,6 +134,9 @@ const changePassword = async (req, res, next) => {
 
     // Verify current password if user already has a local passwordHash; allow Google-only accounts to set an initial password
     if (user.passwordHash) {
+      if (!currentPassword) {
+        return next(new ApiError(400, 'Current password is required.'));
+      }
       const isMatch = await user.isPasswordCorrect(currentPassword);
       if (!isMatch) {
         return next(new ApiError(400, 'Current password entered is incorrect.'));
@@ -143,6 +146,17 @@ const changePassword = async (req, res, next) => {
     // Set new password (pre-save hook hashes it)
     user.passwordHash = newPassword;
     await user.save();
+
+    // Revoke other active sessions upon password change while preserving current session
+    const { UserSession } = require('../models/UserSession');
+    await UserSession.updateMany(
+      {
+        user: user._id,
+        isRevoked: false,
+        ...(req.sessionId ? { sessionId: { $ne: req.sessionId } } : {})
+      },
+      { $set: { isRevoked: true, revokedAt: new Date(), revokedReason: 'Password changed' } }
+    );
 
     logger.info(`Password changed for user: ${user.username}`);
 

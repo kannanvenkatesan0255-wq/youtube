@@ -25,6 +25,11 @@ export const SubscriptionsFeedPage = () => {
     subscriptionService
       .getMySubscriptions({ limit: 50 })
       .then((res) => {
+        const directChannels = res?.data?.channels;
+        if (Array.isArray(directChannels)) {
+          setChannels(directChannels.filter(Boolean));
+          return;
+        }
         const subs = res?.data?.subscriptions || [];
         // Map subscriptions to channel objects
         const channelList = subs.map((s) => s.channel).filter(Boolean);

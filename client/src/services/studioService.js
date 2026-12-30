@@ -71,14 +71,12 @@ export const studioService = {
 
   // Export Analytics CSV
   exportAnalyticsCSV: async (type = 'overview', period = '28d') => {
-    const response = await fetch(`/api/studio/analytics/export?type=${type}&period=${period}`, {
-      method: 'GET',
-      credentials: 'include'
+    const res = await api.get('/studio/analytics/export', {
+      params: { type, period },
+      responseType: 'blob'
     });
-    if (!response.ok) {
-      throw new Error('Failed to export CSV');
-    }
-    const blob = await response.blob();
+    const blob =
+      res instanceof Blob ? res : new Blob([res?.data || res], { type: 'text/csv;charset=utf-8;' });
     const url = window.URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;

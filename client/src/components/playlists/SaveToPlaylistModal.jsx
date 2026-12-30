@@ -9,21 +9,28 @@ import watchLaterService from '../../services/watchLaterService';
 import { useAuth } from '../../context/AuthContext';
 
 export const SaveToPlaylistModal = ({
-  videoId,
+  videoId = null,
   isOpen,
-  onClose
+  onClose,
+  onCreated = null
 }) => {
   const { isAuthenticated } = useAuth();
   const [playlists, setPlaylists] = useState([]);
   const [isInWatchLater, setIsInWatchLater] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [isCreating, setIsCreating] = useState(false);
+  const [loading, setLoading] = useState(Boolean(videoId));
+  const [isCreating, setIsCreating] = useState(!videoId);
   const [newTitle, setNewTitle] = useState('');
   const [newVisibility, setNewVisibility] = useState('public');
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!isOpen || !videoId || !isAuthenticated) return;
+    if (!isOpen || !isAuthenticated) return;
+    if (!videoId) {
+      setLoading(false);
+      setIsCreating(true);
+      setError('');
+      return;
+    }
 
     let mounted = true;
     const fetchData = async () => {
@@ -118,13 +125,19 @@ export const SaveToPlaylistModal = ({
       const res = await playlistService.createPlaylist({
         title: newTitle.trim(),
         visibility: newVisibility,
-        videoId
+        ...(videoId ? { videoId } : {})
       });
 
       if (res?.data) {
         setPlaylists((prev) => [...prev, res.data]);
         setNewTitle('');
         setIsCreating(false);
+        if (typeof onCreated === 'function') {
+          onCreated(res.data);
+        }
+        if (!videoId) {
+          onClose();
+        }
       }
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to create playlist.');
@@ -137,7 +150,7 @@ export const SaveToPlaylistModal = ({
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-neutral-200 dark:border-neutral-800">
           <h3 className="font-semibold text-base text-[#0f0f0f] dark:text-[#f1f1f1]">
-            Save video to...
+            {videoId ? 'Save video to...' : 'Create new playlist'}
           </h3>
           <button
             onClick={onClose}
@@ -148,6 +161,7 @@ export const SaveToPlaylistModal = ({
         </div>
 
         {/* Content */}
+        {videoId && (
         <div className="p-4 overflow-y-auto flex-1 space-y-3">
           {error && <div className="text-xs text-red-500">{error}</div>}
 
@@ -224,10 +238,12 @@ export const SaveToPlaylistModal = ({
             </div>
           )}
         </div>
+        )}
 
         {/* Footer / Create New Playlist */}
         <div className="border-t border-neutral-200 dark:border-neutral-800 p-4">
-          {!isCreating ? (
+          {!videoId && error && <div className="text-xs text-red-500 mb-3">{error}</div>}
+          {!isCreating && videoId ? (
             <button
               onClick={() => setIsCreating(true)}
               className="flex items-center gap-2 text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
@@ -266,7 +282,7 @@ export const SaveToPlaylistModal = ({
               <div className="flex items-center justify-end gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={() => setIsCreating(false)}
+                  onClick={() => (videoId ? setIsCreating(false) : onClose())}
                   className="px-3 py-1.5 text-xs font-medium rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-400"
                 >
                   Cancel

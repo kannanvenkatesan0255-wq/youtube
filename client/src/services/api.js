@@ -72,7 +72,10 @@ api.interceptors.response.use(
         return new Promise((resolve, reject) => {
           failedQueue.push({ resolve, reject });
         })
-          .then(() => api(originalRequest))
+          .then(() => {
+            originalRequest._retry = true;
+            return api(originalRequest);
+          })
           .catch((err) => Promise.reject(err));
       }
 

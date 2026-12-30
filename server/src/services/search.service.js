@@ -7,6 +7,7 @@ const Short = require('../models/Short');
 const Channel = require('../models/Channel');
 const SearchHistory = require('../models/SearchHistory');
 const { VIDEO_VISIBILITY, VIDEO_PROCESSING_STATUS } = require('../constants/appConstants');
+const { sanitizeVideoListingList } = require('./entitlement.service');
 
 const escapeRegex = (str) => {
   return str.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
@@ -69,10 +70,11 @@ const search = async ({
     durationQuery = { $gt: 1200 };
   }
 
-  // Base video query - exclude non-ready and non-public
+  // Base video query - exclude non-ready, non-public, and moderation-removed items
   const videoFilter = {
     visibility: VIDEO_VISIBILITY.PUBLIC,
-    processingStatus: VIDEO_PROCESSING_STATUS.READY
+    processingStatus: VIDEO_PROCESSING_STATUS.READY,
+    moderationStatus: { $ne: 'removed' }
   };
 
   if (dateQuery) {
@@ -85,10 +87,11 @@ const search = async ({
     videoFilter.category = new RegExp(`^${escapeRegex(category)}$`, 'i');
   }
 
-  // Base short query - exclude non-ready and non-public
+  // Base short query - exclude non-ready, non-public, and moderation-removed items
   const shortFilter = {
     visibility: VIDEO_VISIBILITY.PUBLIC,
-    processingStatus: VIDEO_PROCESSING_STATUS.READY
+    processingStatus: VIDEO_PROCESSING_STATUS.READY,
+    moderationStatus: { $ne: 'removed' }
   };
   if (dateQuery) {
     shortFilter.createdAt = dateQuery;
@@ -186,8 +189,9 @@ const search = async ({
       .populate('channel', 'name handle avatar subscribersCount')
       .populate('owner', 'username fullName avatar');
 
-    results.videos = videos;
-    results.items = videos.map((v) => ({ type: 'video', data: v }));
+    const safeVideos = sanitizeVideoListingList(videos);
+    results.videos = safeVideos;
+    results.items = safeVideos.map((v) => ({ type: 'video', data: v }));
     results.pagination.total = totalVideos;
     results.pagination.pages = Math.ceil(totalVideos / parsedLimit) || 1;
     return results;
@@ -219,7 +223,8 @@ const search = async ({
     .populate('channel', 'name handle avatar subscribersCount')
     .populate('owner', 'username fullName avatar');
 
-  results.videos = videos;
+  const safeVideos = sanitizeVideoListingList(videos);
+  results.videos = safeVideos;
 
   // Build unified items array:
   // Channels first, then first batch of videos, then shorts shelf, then remaining videos
@@ -228,7 +233,7 @@ const search = async ({
   if (results.shorts.length > 0) {
     items.push({ type: 'shorts_shelf', data: results.shorts });
   }
-  videos.forEach((v) => items.push({ type: 'video', data: v }));
+  safeVideos.forEach((v) => items.push({ type: 'video', data: v }));
 
   results.items = items;
   results.pagination.total = totalVideos;

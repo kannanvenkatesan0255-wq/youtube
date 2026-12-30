@@ -49,11 +49,29 @@ const likeSchema = new mongoose.Schema(
   }
 );
 
-// Compound unique indexes to prevent multiple reactions from same user
-likeSchema.index({ user: 1, video: 1 }, { unique: true, sparse: true });
-likeSchema.index({ user: 1, short: 1 }, { unique: true, sparse: true });
-likeSchema.index({ user: 1, comment: 1 }, { unique: true, sparse: true });
-likeSchema.index({ user: 1, contentId: 1, contentType: 1 }, { unique: true, sparse: true });
+// Partial unique indexes prevent duplicate reactions without colliding when optional target fields are omitted
+likeSchema.index(
+  { user: 1, video: 1 },
+  { unique: true, partialFilterExpression: { video: { $type: 'objectId' } } }
+);
+likeSchema.index(
+  { user: 1, short: 1 },
+  { unique: true, partialFilterExpression: { short: { $type: 'objectId' } } }
+);
+likeSchema.index(
+  { user: 1, comment: 1 },
+  { unique: true, partialFilterExpression: { comment: { $type: 'objectId' } } }
+);
+likeSchema.index(
+  { user: 1, contentId: 1, contentType: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      contentId: { $type: 'objectId' },
+      contentType: { $type: 'string' }
+    }
+  }
+);
 
 const Like = mongoose.models.Like || mongoose.model('Like', likeSchema);
 module.exports = Like;

@@ -6,6 +6,7 @@ const Playlist = require('../models/Playlist');
 const Video = require('../models/Video');
 const { ApiError } = require('../utils/apiError');
 const { VIDEO_VISIBILITY } = require('../constants/appConstants');
+const { sanitizeVideoListingItem, isAdminUser } = require('./entitlement.service');
 
 /**
  * Create Playlist
@@ -24,6 +25,12 @@ const createPlaylist = async ({
   if (videoId) {
     const video = await Video.findById(videoId);
     if (video) {
+      if (
+        video.visibility === VIDEO_VISIBILITY.PRIVATE &&
+        !video.owner?.equals(userId)
+      ) {
+        throw new ApiError(403, 'Cannot add another creator’s private video to a playlist.');
+      }
       initialVideos.push({ video: video._id, addedAt: new Date() });
       thumbnailUrl = video.thumbnailUrl || '';
     }
@@ -82,7 +89,7 @@ const getPlaylistById = async (playlistId, viewerUser = null) => {
     .populate('channel', 'name handle avatar subscribersCount')
     .populate({
       path: 'videos.video',
-      select: 'title description thumbnailUrl videoUrl duration views likesCount createdAt channel',
+      select: 'title description thumbnailUrl videoUrl duration views likesCount createdAt channel visibility owner requiredTier isPremium',
       populate: { path: 'channel', select: 'name handle avatar subscribersCount' }
     });
 
@@ -90,16 +97,29 @@ const getPlaylistById = async (playlistId, viewerUser = null) => {
     throw new ApiError(404, 'Playlist not found.');
   }
 
+  const viewerIsAdmin = isAdminUser(viewerUser);
   if (playlist.visibility === VIDEO_VISIBILITY.PRIVATE) {
-    const isOwner = viewerUser && (playlist.owner._id.equals(viewerUser._id) || viewerUser.role === 'admin');
+    const isOwner = viewerUser && (playlist.owner._id.equals(viewerUser._id) || viewerIsAdmin);
     if (!isOwner) {
       throw new ApiError(403, 'Forbidden. This playlist is private.');
     }
   }
 
   const result = playlist.toObject();
-  // Filter out any dangling deleted videos
-  result.videos = result.videos.filter((item) => item.video != null);
+  // Filter out dangling deleted videos and other creators' private videos, and sanitize paid stream URLs
+  result.videos = result.videos
+    .filter((item) => {
+      if (!item.video) return false;
+      if (item.video.visibility === VIDEO_VISIBILITY.PRIVATE) {
+        const isVideoOwner = viewerUser && item.video.owner?.toString() === viewerUser._id.toString();
+        if (!isVideoOwner && !viewerIsAdmin) return false;
+      }
+      return true;
+    })
+    .map((item) => ({
+      ...item,
+      video: sanitizeVideoListingItem(item.video)
+    }));
 
   if (!result.thumbnailUrl && result.videos.length > 0 && result.videos[0].video) {
     result.thumbnailUrl = result.videos[0].video.thumbnailUrl;
@@ -174,6 +194,13 @@ const addVideoToPlaylist = async (playlistId, videoId, userId) => {
 
   if (!playlist.owner.equals(userId)) {
     throw new ApiError(403, 'Forbidden. You do not own this playlist.');
+  }
+
+  if (
+    video.visibility === VIDEO_VISIBILITY.PRIVATE &&
+    !video.owner?.equals(userId)
+  ) {
+    throw new ApiError(403, 'Cannot add another creator’s private video to a playlist.');
   }
 
   // Deduplicate

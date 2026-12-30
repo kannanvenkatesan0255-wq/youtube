@@ -83,6 +83,11 @@ export const MeetingRoom = ({
   }, [meeting.meetingCode]);
 
   // Real-time Socket.IO room event listeners
+  const cleanupAllMediaRef = useRef(rtc.cleanupAllMedia);
+  cleanupAllMediaRef.current = rtc.cleanupAllMedia;
+  const onExitedRef = useRef(onExited);
+  onExitedRef.current = onExited;
+
   useEffect(() => {
     const code = meeting.meetingCode;
 
@@ -185,14 +190,14 @@ export const MeetingRoom = ({
 
     const unsubRemoved = socketService.onEvent('meeting:removed', (data) => {
       if (data?.meetingCode !== code) return;
-      rtc.cleanupAllMedia();
-      onExited?.(data.reason || 'You were removed from the meeting by the host.');
+      cleanupAllMediaRef.current?.();
+      onExitedRef.current?.(data.reason || 'You were removed from the meeting by the host.');
     });
 
     const unsubEnded = socketService.onEvent('meeting:ended', (data) => {
       if (data?.meetingCode !== code) return;
-      rtc.cleanupAllMedia();
-      onExited?.(data.reason || 'The host ended this meeting for all participants.');
+      cleanupAllMediaRef.current?.();
+      onExitedRef.current?.(data.reason || 'The host ended this meeting for all participants.');
     });
 
     return () => {
@@ -209,7 +214,7 @@ export const MeetingRoom = ({
       unsubRemoved();
       unsubEnded();
     };
-  }, [meeting.meetingCode, isHost, onExited, rtc]);
+  }, [meeting.meetingCode, isHost]);
 
   // Clear unread chat count when opening chat panel
   useEffect(() => {

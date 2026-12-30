@@ -199,7 +199,8 @@ const getShortsFeed = async (req, res, next) => {
 
     const query = {
       visibility: VIDEO_VISIBILITY.PUBLIC,
-      processingStatus: VIDEO_PROCESSING_STATUS.READY
+      processingStatus: VIDEO_PROCESSING_STATUS.READY,
+      moderationStatus: { $ne: 'removed' }
     };
 
     const [shorts, total] = await Promise.all([
@@ -431,7 +432,7 @@ const updateShort = async (req, res, next) => {
       return next(new ApiError(404, 'Short not found.'));
     }
 
-    if (!short.owner.equals(req.user._id) && req.user.role !== 'admin') {
+    if (!short.owner.equals(req.user._id) && !['admin', 'super_admin'].includes(req.user.role)) {
       return next(new ApiError(403, 'Forbidden. You do not have permission to edit this Short.'));
     }
 
@@ -471,8 +472,15 @@ const updateShortVisibility = async (req, res, next) => {
       return next(new ApiError(404, 'Short not found.'));
     }
 
-    if (!short.owner.equals(req.user._id) && req.user.role !== 'admin') {
+    const isAdmin = ['admin', 'super_admin'].includes(req.user.role);
+    if (!short.owner.equals(req.user._id) && !isAdmin) {
       return next(new ApiError(403, 'Forbidden. You do not have permission to modify this Short.'));
+    }
+
+    if (short.moderationStatus === 'removed' && !isAdmin) {
+      return next(
+        new ApiError(403, 'This Short has been removed by platform moderation and cannot be republished.')
+      );
     }
 
     short.visibility = visibility;

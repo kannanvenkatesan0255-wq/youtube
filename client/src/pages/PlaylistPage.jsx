@@ -157,7 +157,7 @@ export const PlaylistPage = () => {
     <div className="max-w-7xl mx-auto px-4 py-6 min-h-screen">
       <div className="flex flex-col lg:flex-row gap-8 items-start">
         {/* Left Card: Playlist Poster & Actions */}
-        <div className="w-full lg:w-88 xl:w-96 lg:sticky lg:top-20 flex-shrink-0 bg-gradient-to-b from-neutral-800/80 to-neutral-900/90 text-white rounded-3xl p-6 shadow-xl backdrop-blur-md">
+        <div className="w-full lg:w-[352px] xl:w-96 lg:sticky lg:top-20 flex-shrink-0 bg-gradient-to-b from-neutral-800/80 to-neutral-900/90 text-white rounded-3xl p-6 shadow-xl backdrop-blur-md">
           {/* Thumbnail */}
           <div className="relative aspect-video rounded-2xl overflow-hidden bg-neutral-800 shadow-md mb-5 group">
             {playlist.thumbnailUrl ? (

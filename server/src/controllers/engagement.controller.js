@@ -47,7 +47,11 @@ const getTargetModelAndDoc = async (contentType, contentId, user) => {
 
   // Access validation for private content
   if (doc.visibility === 'private') {
-    const isOwner = user && (doc.owner?.equals(user._id) || doc.user?.equals(user._id) || user.role === 'admin');
+    const isOwner =
+      user &&
+      (doc.owner?.equals(user._id) ||
+        doc.user?.equals(user._id) ||
+        ['admin', 'super_admin'].includes(user.role));
     if (!isOwner) {
       throw new ApiError(403, `Cannot react to private ${contentType}.`);
     }
@@ -81,26 +85,23 @@ const setReaction = async (req, res, next) => {
 
     if (existing) {
       if (existing.type === reaction) {
-        // --- CASE 1: TOGGLE OFF (Clicking existing reaction removes it) ---
-        await Like.findByIdAndDelete(existing._id);
-
-        const decField = reaction === LIKE_TYPES.LIKE ? 'likesCount' : 'dislikesCount';
-        const updated = await Model.findByIdAndUpdate(
-          contentId,
-          { $inc: { [decField]: -1 } },
-          { new: true }
-        );
-
-        // Ensure non-negative bounds
-        if (updated[decField] < 0) {
-          await Model.findByIdAndUpdate(contentId, { [decField]: 0 });
-          updated[decField] = 0;
+        // --- CASE 1: TOGGLE OFF (Atomic claim prevents double-decrement race) ---
+        const deleted = await Like.findByIdAndDelete(existing._id);
+        if (deleted) {
+          const decField = reaction === LIKE_TYPES.LIKE ? 'likesCount' : 'dislikesCount';
+          const updated = await Model.findOneAndUpdate(
+            { _id: contentId, [decField]: { $gt: 0 } },
+            { $inc: { [decField]: -1 } },
+            { new: true }
+          );
+          if (updated) {
+            doc.likesCount = updated.likesCount;
+            doc.dislikesCount = updated.dislikesCount;
+          }
         }
 
         currentReaction = null;
         action = 'removed';
-        doc.likesCount = updated.likesCount;
-        doc.dislikesCount = updated.dislikesCount;
       } else {
         // --- CASE 2: SWITCH REACTION (e.g. from like to dislike or vice-versa) ---
         const oldType = existing.type;

@@ -74,16 +74,16 @@ export const AdminAuditLogsPage = () => {
             className="text-xs px-3 py-2 bg-gray-50 dark:bg-neutral-900 border border-gray-200 dark:border-gray-800 rounded-xl focus:outline-none"
           >
             <option value="">All Actions</option>
-            <option value="USER_SUSPENDED">USER_SUSPENDED</option>
-            <option value="USER_RESTORED">USER_RESTORED</option>
-            <option value="ROLE_UPDATED">ROLE_UPDATED</option>
-            <option value="VIDEO_REMOVED">VIDEO_REMOVED</option>
-            <option value="VIDEO_RESTORED">VIDEO_RESTORED</option>
-            <option value="SHORT_MODERATED">SHORT_MODERATED</option>
-            <option value="COMMENT_REMOVED">COMMENT_REMOVED</option>
-            <option value="REPORT_RESOLVED">REPORT_RESOLVED</option>
-            <option value="SETTINGS_UPDATED">SETTINGS_UPDATED</option>
-            <option value="ANNOUNCEMENT_CREATED">ANNOUNCEMENT_CREATED</option>
+            <option value="user_suspend">User Suspended</option>
+            <option value="user_restore">User Restored</option>
+            <option value="user_ban">User Banned</option>
+            <option value="user_role_change">Role Updated</option>
+            <option value="video_moderate">Video Moderated</option>
+            <option value="short_moderate">Short Moderated</option>
+            <option value="comment_moderate">Comment Moderated</option>
+            <option value="report_resolve">Report Resolved</option>
+            <option value="settings_update">Settings Updated</option>
+            <option value="announcement_create">Announcement Created</option>
           </select>
 
           <select

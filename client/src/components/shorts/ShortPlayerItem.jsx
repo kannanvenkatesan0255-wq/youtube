@@ -95,7 +95,7 @@ export const ShortPlayerItem = ({
       setIsPlaying(false);
       setProgress(0);
     }
-  }, [isActive, isMuted]);
+  }, [isActive]);
 
   // Keep mute state in sync
   useEffect(() => {

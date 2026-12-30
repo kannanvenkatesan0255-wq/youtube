@@ -110,16 +110,19 @@ const getUsers = async ({ page = 1, limit = 20, q = '', role = '', status = '', 
   const parsedLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
   const skip = (parsedPage - 1) * parsedLimit;
 
-  const filter = {};
-  if (role) filter.role = role;
-  if (status) filter.accountStatus = status;
+  const safeSortFields = ['createdAt', 'name', 'username', 'email', 'role', 'accountStatus'];
+  const resolvedSortBy = safeSortFields.includes(String(sortBy || '')) ? String(sortBy) : 'createdAt';
 
-  if (q && q.trim()) {
+  const filter = {};
+  if (typeof role === 'string' && role.trim()) filter.role = role.trim();
+  if (typeof status === 'string' && status.trim()) filter.accountStatus = status.trim();
+
+  if (typeof q === 'string' && q.trim()) {
     const rx = new RegExp(q.trim().replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&'), 'i');
     filter.$or = [{ name: rx }, { username: rx }, { email: rx }];
   }
 
-  const sort = { [sortBy]: order === 'desc' ? -1 : 1 };
+  const sort = { [resolvedSortBy]: order === 'desc' ? -1 : 1 };
 
   const [users, total] = await Promise.all([
     User.find(filter)
@@ -359,11 +362,19 @@ const getVideos = async ({ page = 1, limit = 20, q = '', moderationStatus = '', 
   const skip = (parsedPage - 1) * parsedLimit;
 
   const filter = {};
-  if (moderationStatus) filter.moderationStatus = moderationStatus;
-  if (visibility) filter.visibility = visibility;
-  if (channelId) filter.channel = channelId;
+  if (typeof moderationStatus === 'string' && moderationStatus.trim()) {
+    filter.moderationStatus = moderationStatus.trim();
+  }
+  if (typeof visibility === 'string' && visibility.trim()) {
+    filter.visibility = visibility.trim();
+  }
+  if (typeof channelId === 'string' && mongoose.Types.ObjectId.isValid(channelId)) {
+    filter.channel = channelId;
+  } else if (channelId instanceof mongoose.Types.ObjectId) {
+    filter.channel = channelId;
+  }
 
-  if (q && q.trim()) {
+  if (typeof q === 'string' && q.trim()) {
     const rx = new RegExp(q.trim().replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&'), 'i');
     filter.$or = [{ title: rx }, { description: rx }];
   }
@@ -398,6 +409,11 @@ const moderateVideo = async (adminUser, videoId, { action, reason = '' }, req = 
   const video = await Video.findById(videoId);
   if (!video) {
     throw new ApiError(404, 'Video not found.');
+  }
+
+  const validActions = Object.values(MODERATION_ACTIONS);
+  if (!validActions.includes(action)) {
+    throw new ApiError(400, `Invalid moderation action '${action}'.`);
   }
 
   const previousModerationStatus = video.moderationStatus || MODERATION_STATUS.CLEAN;
@@ -456,11 +472,19 @@ const getShorts = async ({ page = 1, limit = 20, q = '', moderationStatus = '', 
   const skip = (parsedPage - 1) * parsedLimit;
 
   const filter = {};
-  if (moderationStatus) filter.moderationStatus = moderationStatus;
-  if (visibility) filter.visibility = visibility;
-  if (channelId) filter.channel = channelId;
+  if (typeof moderationStatus === 'string' && moderationStatus.trim()) {
+    filter.moderationStatus = moderationStatus.trim();
+  }
+  if (typeof visibility === 'string' && visibility.trim()) {
+    filter.visibility = visibility.trim();
+  }
+  if (typeof channelId === 'string' && mongoose.Types.ObjectId.isValid(channelId)) {
+    filter.channel = channelId;
+  } else if (channelId instanceof mongoose.Types.ObjectId) {
+    filter.channel = channelId;
+  }
 
-  if (q && q.trim()) {
+  if (typeof q === 'string' && q.trim()) {
     const rx = new RegExp(q.trim().replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&'), 'i');
     filter.$or = [{ title: rx }, { description: rx }];
   }
@@ -495,6 +519,11 @@ const moderateShort = async (adminUser, shortId, { action, reason = '' }, req = 
   const short = await Short.findById(shortId);
   if (!short) {
     throw new ApiError(404, 'Short not found.');
+  }
+
+  const validActions = Object.values(MODERATION_ACTIONS);
+  if (!validActions.includes(action)) {
+    throw new ApiError(400, `Invalid moderation action '${action}'.`);
   }
 
   const previousModerationStatus = short.moderationStatus || MODERATION_STATUS.CLEAN;
@@ -843,8 +872,8 @@ const createReport = async ({ reporterId, contentType, contentId, reason, descri
     reporter: reporterId,
     contentType: normalizedType,
     contentId: cId,
-    reason,
-    description: description.trim()
+    reason: typeof reason === 'string' ? reason.trim() : reason,
+    description: typeof description === 'string' ? description.trim() : ''
   };
 
   if (normalizedType === 'Video') {
@@ -1007,6 +1036,7 @@ const resolveReport = async (
     content_removed: MODERATION_ACTIONS.REMOVED,
     content_restricted: MODERATION_ACTIONS.RESTRICTED,
     warning_issued: MODERATION_ACTIONS.WARNING,
+    user_suspended: MODERATION_ACTIONS.REMOVED,
     no_action: MODERATION_ACTIONS.NONE,
     approved: MODERATION_ACTIONS.APPROVED,
     restored: MODERATION_ACTIONS.RESTORED
@@ -1037,11 +1067,41 @@ const resolveReport = async (
         resolvedAt: new Date()
       }
     },
-    { new: true }
+    { new: true, runValidators: true }
   );
 
   if (!report) {
     throw new ApiError(409, 'This report has already been resolved by another moderator.');
+  }
+
+  // Suspend target user when explicit user_suspended resolution action is selected
+  if (rawAction === 'user_suspended') {
+    let targetUserId = report.reportedUser || null;
+    if (!targetUserId && report.contentType === 'Video') {
+      const v = await Video.findById(report.contentId).select('owner').lean();
+      targetUserId = v?.owner || null;
+    } else if (!targetUserId && report.contentType === 'Short') {
+      const s = await Short.findById(report.contentId).select('owner').lean();
+      targetUserId = s?.owner || null;
+    } else if (!targetUserId && report.contentType === 'Comment') {
+      const c = await Comment.findById(report.contentId).select('user').lean();
+      targetUserId = c?.user || null;
+    } else if (!targetUserId && report.contentType === 'Channel') {
+      const ch = await Channel.findById(report.contentId).select('owner').lean();
+      targetUserId = ch?.owner || null;
+    } else if (!targetUserId && report.contentType === 'User') {
+      targetUserId = report.contentId;
+    }
+    if (targetUserId && targetUserId.toString() !== adminUser._id.toString()) {
+      await User.findByIdAndUpdate(targetUserId, {
+        $set: {
+          accountStatus: ACCOUNT_STATUS.SUSPENDED,
+          statusReason: finalNotes || 'Account suspended due to policy violation report.',
+          statusUpdatedAt: new Date(),
+          statusUpdatedBy: adminUser._id
+        }
+      });
+    }
   }
 
   // Execute chosen moderation action on target content

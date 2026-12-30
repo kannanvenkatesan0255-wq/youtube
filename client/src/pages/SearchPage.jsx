@@ -154,12 +154,14 @@ export const SearchPage = () => {
             // Render Channel Card
             if (item.type === 'channel') {
               const channel = item.data;
+              const cleanHandle = String(channel.handle || '').replace(/^@+/, '');
+              const channelPath = `/channel/${channel._id || (cleanHandle ? `@${cleanHandle}` : '')}`;
               return (
                 <div
                   key={`channel-${channel._id}-${idx}`}
                   className="flex flex-col sm:flex-row items-center gap-6 p-4 rounded-2xl hover:bg-neutral-50 dark:hover:bg-neutral-900 border-b border-neutral-100 dark:border-neutral-800 transition-colors"
                 >
-                  <Link to={`/@${channel.handle}`} className="flex-shrink-0">
+                  <Link to={channelPath} className="flex-shrink-0">
                     {channel.avatar ? (
                       <img
                         src={channel.avatar}
@@ -175,13 +177,13 @@ export const SearchPage = () => {
 
                   <div className="flex-1 text-center sm:text-left min-w-0">
                     <Link
-                      to={`/@${channel.handle}`}
+                      to={channelPath}
                       className="font-bold text-lg text-[#0f0f0f] dark:text-[#f1f1f1] hover:text-blue-600 dark:hover:text-blue-400"
                     >
                       {channel.name}
                     </Link>
                     <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
-                      @{channel.handle} • {channel.subscribersCount || 0} subscribers
+                      @{cleanHandle} • {channel.subscribersCount || 0} subscribers
                     </p>
                     {channel.description && (
                       <p className="text-xs text-neutral-600 dark:text-neutral-300 mt-2 line-clamp-2 max-w-xl">
@@ -296,7 +298,7 @@ export const SearchPage = () => {
                     {/* Channel line */}
                     {video.channel && (
                       <Link
-                        to={`/@${video.channel.handle || ''}`}
+                        to={`/channel/${video.channel._id || `@${String(video.channel.handle || '').replace(/^@+/, '')}`}`}
                         className="flex items-center gap-2 mt-2.5 hover:opacity-80"
                       >
                         {video.channel.avatar ? (

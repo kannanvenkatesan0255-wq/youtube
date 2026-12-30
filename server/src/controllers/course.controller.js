@@ -66,7 +66,21 @@ const getCourseDetail = async (req, res, next) => {
       );
     }
 
-    const videos = await Video.find({ _id: { $in: course.videos || [] }, isDeleted: false })
+    const isInstructorOrAdmin =
+      req.user &&
+      (course.instructor?._id?.toString() === req.user._id.toString() ||
+        course.instructor?.toString() === req.user._id.toString() ||
+        ['admin', 'super_admin'].includes(req.user.role));
+
+    const videoQuery = {
+      _id: { $in: course.videos || [] },
+      moderationStatus: { $ne: 'removed' }
+    };
+    if (!isInstructorOrAdmin) {
+      videoQuery.visibility = { $ne: 'private' };
+    }
+
+    const videos = await Video.find(videoQuery)
       .select('title thumbnailUrl duration resolution visibility requiredTier')
       .lean();
 
@@ -102,6 +116,14 @@ const createCourse = async (req, res, next) => {
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/(^-|-$)/g, '')}-${Date.now().toString(36)}`;
 
+    let ownedVideoIds = [];
+    if (Array.isArray(videos) && videos.length > 0) {
+      ownedVideoIds = await Video.find({
+        _id: { $in: videos },
+        owner: req.user._id
+      }).distinct('_id');
+    }
+
     const course = await Course.create({
       title: String(title).trim(),
       slug,
@@ -111,13 +133,13 @@ const createCourse = async (req, res, next) => {
       instructor: req.user._id,
       channel: req.user.channel || null,
       requiredTier,
-      videos,
+      videos: ownedVideoIds,
       estimatedDurationMinutes: Number(estimatedDurationMinutes) || 60
     });
 
-    if (Array.isArray(videos) && videos.length > 0) {
+    if (ownedVideoIds.length > 0) {
       await Video.updateMany(
-        { _id: { $in: videos }, owner: req.user._id },
+        { _id: { $in: ownedVideoIds }, owner: req.user._id },
         { $set: { course: course._id, requiredTier, isPremium: true } }
       );
     }

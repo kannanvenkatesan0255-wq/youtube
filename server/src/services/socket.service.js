@@ -131,14 +131,48 @@ const initSocket = (httpServer) => {
       logger.debug(`Socket connected [${socket.id}] as guest`);
     }
 
-    // Content-specific rooms (Video:ID / Short:ID / Comment:ID)
-    socket.on('join_content', (contentKey) => {
+    // Content-specific rooms (Video:ID / Short:ID / Comment:ID) with visibility authorization
+    socket.on('join_content', async (contentKey) => {
       if (
-        contentKey &&
-        typeof contentKey === 'string' &&
-        /^(Video|Short|Comment):[a-f0-9]{24}$/i.test(contentKey)
+        !contentKey ||
+        typeof contentKey !== 'string' ||
+        !/^(Video|Short|Comment):[a-f0-9]{24}$/i.test(contentKey)
       ) {
+        return;
+      }
+
+      try {
+        const [kind, id] = contentKey.split(':');
+        if (kind === 'Video') {
+          const Video = require('../models/Video');
+          const v = await Video.findById(id).select('visibility owner moderationStatus').lean();
+          if (!v || v.moderationStatus === 'removed') return;
+          if (v.visibility === 'private') {
+            const isOwnerOrAdmin =
+              socket.user &&
+              (v.owner?.toString() === socket.user._id.toString() ||
+                ['admin', 'super_admin'].includes(socket.user.role));
+            if (!isOwnerOrAdmin) return;
+          }
+        } else if (kind === 'Short') {
+          const Short = require('../models/Short');
+          const s = await Short.findById(id).select('visibility owner moderationStatus').lean();
+          if (!s || s.moderationStatus === 'removed') return;
+          if (s.visibility === 'private') {
+            const isOwnerOrAdmin =
+              socket.user &&
+              (s.owner?.toString() === socket.user._id.toString() ||
+                ['admin', 'super_admin'].includes(socket.user.role));
+            if (!isOwnerOrAdmin) return;
+          }
+        } else if (kind === 'Comment') {
+          const Comment = require('../models/Comment');
+          const c = await Comment.findById(id).select('moderationStatus isDeleted').lean();
+          if (!c || c.isDeleted || c.moderationStatus === 'removed') return;
+        }
         socket.join(`content:${contentKey}`);
+      } catch (err) {
+        logger.debug(`join_content skipped [${contentKey}]: ${err.message}`);
       }
     });
 

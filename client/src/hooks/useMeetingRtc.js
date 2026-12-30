@@ -4,7 +4,7 @@
  * deterministic glare handling, ICE restart recovery, active speaker detection, adaptive bitrate,
  * optional Insertable Streams E2EE, and clean lifecycle teardown.
  */
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import socketService from '../services/socketService';
 import {
   isInsertableStreamsSupported,
@@ -862,37 +862,70 @@ export const useMeetingRtc = ({
 
   useEffect(() => cleanupAllMedia, [cleanupAllMedia]);
 
-  return {
-    localStream,
-    screenStream,
-    remoteStreams,
-    peerStates,
-    micMuted,
-    cameraOff,
-    isScreenSharing,
-    handRaised,
-    isSpeaking,
-    connectionQuality,
-    overallConnectionState,
-    mediaPermissionError,
-    setMediaPermissionError,
-    devices,
-    selectedDevices,
-    facingMode,
-    noiseSuppressionEnabled,
-    setNoiseSuppressionEnabled,
-    e2eeActive,
-    isE2eeBrowserSupported: isInsertableStreamsSupported(),
-    toggleMic,
-    toggleCamera,
-    toggleHandRaise,
-    startScreenShare,
-    stopScreenShare,
-    switchCameraDevice,
-    switchMicrophoneDevice,
-    flipMobileCamera,
-    cleanupAllMedia
-  };
+  const isE2eeSupported = isInsertableStreamsSupported();
+
+  return useMemo(
+    () => ({
+      localStream,
+      screenStream,
+      remoteStreams,
+      peerStates,
+      micMuted,
+      cameraOff,
+      isScreenSharing,
+      handRaised,
+      isSpeaking,
+      connectionQuality,
+      overallConnectionState,
+      mediaPermissionError,
+      setMediaPermissionError,
+      devices,
+      selectedDevices,
+      facingMode,
+      noiseSuppressionEnabled,
+      setNoiseSuppressionEnabled,
+      e2eeActive,
+      isE2eeBrowserSupported: isE2eeSupported,
+      toggleMic,
+      toggleCamera,
+      toggleHandRaise,
+      startScreenShare,
+      stopScreenShare,
+      switchCameraDevice,
+      switchMicrophoneDevice,
+      flipMobileCamera,
+      cleanupAllMedia
+    }),
+    [
+      localStream,
+      screenStream,
+      remoteStreams,
+      peerStates,
+      micMuted,
+      cameraOff,
+      isScreenSharing,
+      handRaised,
+      isSpeaking,
+      connectionQuality,
+      overallConnectionState,
+      mediaPermissionError,
+      devices,
+      selectedDevices,
+      facingMode,
+      noiseSuppressionEnabled,
+      e2eeActive,
+      isE2eeSupported,
+      toggleMic,
+      toggleCamera,
+      toggleHandRaise,
+      startScreenShare,
+      stopScreenShare,
+      switchCameraDevice,
+      switchMicrophoneDevice,
+      flipMobileCamera,
+      cleanupAllMedia
+    ]
+  );
 };
 
 export default useMeetingRtc;

@@ -219,7 +219,12 @@ const revokeTrustedDevice = async (req, res, next) => {
       cookieToken &&
       hashValue(config.security.deviceTrustSecret, cookieToken) === device.tokenHash
     ) {
-      res.clearCookie(TRUST_COOKIE_NAME, { path: '/api/auth' });
+      res.clearCookie(TRUST_COOKIE_NAME, {
+        httpOnly: true,
+        secure: config.isProduction,
+        sameSite: config.isProduction ? 'none' : 'lax',
+        path: '/api/auth'
+      });
     }
 
     return res.status(200).json(
@@ -242,7 +247,12 @@ const revokeAllTrustedDevices = async (req, res, next) => {
       { $set: { isRevoked: true, revokedAt: new Date() } }
     );
 
-    res.clearCookie(TRUST_COOKIE_NAME, { path: '/api/auth' });
+    res.clearCookie(TRUST_COOKIE_NAME, {
+      httpOnly: true,
+      secure: config.isProduction,
+      sameSite: config.isProduction ? 'none' : 'lax',
+      path: '/api/auth'
+    });
 
     return res.status(200).json(
       ApiResponse.success(

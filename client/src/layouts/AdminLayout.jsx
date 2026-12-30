@@ -308,8 +308,8 @@ export const AdminLayout = ({ children }) => {
 
         {/* Content Area */}
         <main
-          className={`flex-1 transition-all duration-200 p-4 sm:p-6 lg:p-8 min-w-0 ${
-            isSidebarOpen ? 'ml-60' : 'ml-16'
+          className={`flex-1 transition-all duration-200 p-4 sm:p-6 lg:p-8 min-w-0 ml-16 ${
+            isSidebarOpen ? 'md:ml-60' : 'md:ml-16'
           }`}
         >
           <ErrorBoundary>

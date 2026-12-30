@@ -537,6 +537,12 @@ const resetPassword = async (req, res, next) => {
       );
     }
 
+    if (user.accountStatus !== 'active') {
+      return next(
+        new ApiError(403, `Account is currently ${user.accountStatus}. Please contact support.`)
+      );
+    }
+
     // Update password (pre-save hook will hash it)
     user.passwordHash = password;
     user.passwordResetToken = undefined;

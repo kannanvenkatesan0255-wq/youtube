@@ -270,7 +270,7 @@ export const StudioLayout = ({ children }) => {
         {/* Studio Sidebar */}
         <aside
           className={`fixed top-14 left-0 bottom-0 bg-white dark:bg-[#282828] border-r border-gray-200 dark:border-gray-800 z-30 transition-all duration-200 flex flex-col justify-between ${
-            isSidebarOpen ? 'w-64' : 'w-18'
+            isSidebarOpen ? 'w-64' : 'w-[72px]'
           }`}
         >
           <div className="overflow-y-auto py-3">
@@ -335,7 +335,7 @@ export const StudioLayout = ({ children }) => {
         {/* Studio Workspace Content Area */}
         <main
           className={`flex-1 transition-all duration-200 min-h-[calc(100vh-3.5rem)] p-4 sm:p-6 lg:p-8 ${
-            isSidebarOpen ? 'md:ml-64' : 'md:ml-18'
+            isSidebarOpen ? 'md:ml-64' : 'md:ml-[72px]'
           }`}
         >
           <ErrorBoundary>

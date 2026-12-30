@@ -217,9 +217,10 @@ const evaluateVideoPlaybackEntitlements = async ({ user, video }) => {
  * Evaluate backend entitlement for accessing a Premium Course
  */
 const evaluateCourseAccess = async ({ user, course }) => {
+  const instructorId = course.instructor?._id?.toString() || course.instructor?.toString();
   if (
     user &&
-    (course.instructor.toString() === user._id.toString() ||
+    (instructorId === user._id.toString() ||
       [USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN].includes(user.role))
   ) {
     return { allowed: true, effectiveTier: 'gold', requiredTier: course.requiredTier };
@@ -249,10 +250,38 @@ const evaluateCourseAccess = async ({ user, course }) => {
   };
 };
 
+const isAdminUser = (user) =>
+  Boolean(user && [USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN].includes(user.role));
+
+/**
+ * Strip direct stream URLs from premium/paid-tier video items returned in public listings
+ * (feeds, search, recommendations, playlists, channel pages) so playback always goes
+ * through entitlement-enforced endpoints (/api/videos/:id or /api/videos/:id/playback).
+ */
+const sanitizeVideoListingItem = (video) => {
+  if (!video) return video;
+  const obj = typeof video.toObject === 'function' ? video.toObject() : { ...video };
+  const isPaidTier = Boolean(
+    obj.isPremium || (obj.requiredTier && obj.requiredTier !== 'free')
+  );
+  if (isPaidTier) {
+    delete obj.videoUrl;
+    delete obj.hlsUrl;
+    obj.isLocked = true;
+  }
+  return obj;
+};
+
+const sanitizeVideoListingList = (videos = []) =>
+  Array.isArray(videos) ? videos.map(sanitizeVideoListingItem) : [];
+
 module.exports = {
   getDailyWatchSnapshot,
   recordDailyWatchUsage,
   computeAllowedStreamingQualities,
   evaluateVideoPlaybackEntitlements,
-  evaluateCourseAccess
+  evaluateCourseAccess,
+  isAdminUser,
+  sanitizeVideoListingItem,
+  sanitizeVideoListingList
 };

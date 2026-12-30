@@ -95,12 +95,17 @@ const sendPasswordResetEmail = async (email, resetToken, name = 'Creator') => {
     }
   }
 
-  console.log('\n======================================================');
-  console.log('   VIDTUBE PASSWORD RESET LINK (DEV CONSOLE)');
-  console.log('======================================================');
-  console.log(`To: ${email}\nReset URL: ${resetUrl}`);
-  console.log('======================================================\n');
-  return { sent: false, mode: 'console_fallback' };
+  if (!config.isProduction) {
+    console.log('\n======================================================');
+    console.log('   VIDTUBE PASSWORD RESET LINK (DEV CONSOLE)');
+    console.log('======================================================');
+    console.log(`To: ${email}\nReset URL: ${resetUrl}`);
+    console.log('======================================================\n');
+    return { sent: false, mode: 'console_fallback' };
+  }
+
+  logger.error(`Password reset email delivery unavailable in production for ${email} (SMTP not configured or delivery failed).`);
+  return { sent: false, mode: 'smtp_unavailable' };
 };
 
 /**

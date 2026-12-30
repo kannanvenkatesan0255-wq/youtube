@@ -91,41 +91,69 @@ const finalizeCapturedPayment = async ({
   verifiedVia = 'checkout_verify',
   razorpaySubscriptionId = null
 }) => {
-  if (paymentId) tx.razorpayPaymentId = paymentId;
-  if (signature) tx.razorpaySignature = signature;
-  if (paymentMethod) tx.paymentMethod = paymentMethod;
-  if (razorpaySubscriptionId) tx.razorpaySubscriptionId = razorpaySubscriptionId;
-  tx.status = PAYMENT_STATUS.CAPTURED;
-  tx.verificationStatus = 'verified';
-  tx.verifiedVia = verifiedVia;
-  tx.capturedAt = tx.capturedAt || new Date();
-  await tx.save();
+  const updateFields = {
+    status: PAYMENT_STATUS.CAPTURED,
+    verificationStatus: 'verified',
+    verifiedVia,
+    capturedAt: tx.capturedAt || new Date()
+  };
+  if (paymentId) updateFields.razorpayPaymentId = paymentId;
+  if (signature) updateFields.razorpaySignature = signature;
+  if (paymentMethod) updateFields.paymentMethod = paymentMethod;
+  if (razorpaySubscriptionId) updateFields.razorpaySubscriptionId = razorpaySubscriptionId;
+
+  // Atomic claim prevents concurrent /verify + webhook delivery from double-activating membership
+  const claimedTx = await PaymentTransaction.findOneAndUpdate(
+    {
+      _id: tx._id,
+      status: { $ne: PAYMENT_STATUS.CAPTURED }
+    },
+    { $set: updateFields },
+    { new: true }
+  );
+
+  if (!claimedTx) {
+    const latestTx = await PaymentTransaction.findById(tx._id).lean();
+    const { UserMembership } = require('../models/UserMembership');
+    const { Invoice } = require('../models/Invoice');
+    const [existingMembership, invoice] = await Promise.all([
+      UserMembership.findOne({ user: tx.user }).lean(),
+      Invoice.findOne({ transaction: tx._id }).lean()
+    ]);
+    return {
+      transaction: latestTx || tx.toObject(),
+      membership: existingMembership,
+      plan: null,
+      invoice,
+      alreadyFinalized: true
+    };
+  }
 
   const activated = await activatePaidMembership({
-    userId: tx.user,
-    planTier: tx.planTier,
-    billingCycle: tx.billingCycle || BILLING_CYCLES.MONTHLY,
-    validityDays: tx.validityDays || 30,
-    paymentTransactionId: tx._id,
-    razorpaySubscriptionId: razorpaySubscriptionId || tx.razorpaySubscriptionId,
+    userId: claimedTx.user,
+    planTier: claimedTx.planTier,
+    billingCycle: claimedTx.billingCycle || BILLING_CYCLES.MONTHLY,
+    validityDays: claimedTx.validityDays || 30,
+    paymentTransactionId: claimedTx._id,
+    razorpaySubscriptionId: razorpaySubscriptionId || claimedTx.razorpaySubscriptionId,
     source: verifiedVia === 'webhook' ? 'webhook' : 'checkout'
   });
 
   const invoice = await issueInvoiceForTransaction({
-    transaction: tx,
+    transaction: claimedTx,
     membership: activated.membership,
     plan: activated.plan
   });
 
   await createNotification({
-    recipient: tx.user,
+    recipient: claimedTx.user,
     type: NOTIFICATION_TYPES.SYSTEM,
     title: `${activated.plan.name} Membership Activated`,
-    message: `Your ${activated.plan.name} (${tx.billingCycle}) subscription is active until ${new Date(activated.membership.endDate).toDateString()}. Invoice: ${invoice.invoiceNumber}.`,
+    message: `Your ${activated.plan.name} (${claimedTx.billingCycle}) subscription is active until ${new Date(activated.membership.endDate).toDateString()}. Invoice: ${invoice.invoiceNumber}.`,
     link: '/subscription'
   }).catch(() => {});
 
-  const user = await User.findById(tx.user).select('name email').lean();
+  const user = await User.findById(claimedTx.user).select('name email').lean();
   if (user?.email) {
     const emailTemplate =
       activated.eventType === SUBSCRIPTION_LIFECYCLE_EVENTS.UPGRADED
@@ -135,8 +163,8 @@ const finalizeCapturedPayment = async ({
           : 'payment_success';
 
     await queueSubscriptionEmail({
-      idempotencyKey: `tx_captured_${tx._id}`,
-      userId: tx.user,
+      idempotencyKey: `tx_captured_${claimedTx._id}`,
+      userId: claimedTx.user,
       toEmail: user.email,
       templateType: emailTemplate,
       invoiceId: invoice._id,
@@ -144,11 +172,11 @@ const finalizeCapturedPayment = async ({
         userName: user.name,
         planName: activated.plan.name,
         planTier: activated.plan.tier,
-        billingCycle: tx.billingCycle,
-        amountDisplay: formatDisplayAmount(tx.amountInPaise, tx.currency),
+        billingCycle: claimedTx.billingCycle,
+        amountDisplay: formatDisplayAmount(claimedTx.amountInPaise, claimedTx.currency),
         invoiceNumber: invoice.invoiceNumber,
-        razorpayPaymentId: tx.razorpayPaymentId,
-        razorpayOrderId: tx.razorpayOrderId,
+        razorpayPaymentId: claimedTx.razorpayPaymentId,
+        razorpayOrderId: claimedTx.razorpayOrderId,
         startDate: activated.membership.startDate,
         expiryDate: activated.membership.endDate,
         nextRenewalDate: activated.membership.nextRenewalDate,
@@ -158,7 +186,7 @@ const finalizeCapturedPayment = async ({
   }
 
   return {
-    transaction: tx.toObject(),
+    transaction: claimedTx.toObject(),
     membership: activated.membership,
     plan: activated.plan,
     invoice
@@ -608,7 +636,8 @@ const processWebhookEvent = async ({
     throw err;
   }
 
-  if (['payment.captured', 'payment.authorized', 'subscription.charged'].includes(eventType) && orderId) {
+  // Never prematurely activate paid memberships on payment.authorized alone; wait for capture
+  if (['payment.captured', 'subscription.charged'].includes(eventType) && orderId) {
     const tx = await PaymentTransaction.findOne({
       $or: [{ razorpayOrderId: orderId }, ...(subEntity?.id ? [{ razorpaySubscriptionId: subEntity.id }] : [])]
     });

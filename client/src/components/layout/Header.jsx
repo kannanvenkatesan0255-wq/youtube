@@ -225,11 +225,10 @@ export const Header = () => {
           <div ref={searchContainerRef} className="hidden md:flex items-center justify-center flex-1 max-w-[720px] px-4 relative">
             <form onSubmit={handleSearchSubmit} className="flex items-center w-full max-w-[600px] relative">
               <div
-                className={`flex items-center w-full h-10 border rounded-l-full bg-transparent transition-all pl-4 ${
-                  isSearchFocused
+                className={`flex items-center w-full h-10 border rounded-l-full bg-transparent transition-all pl-4 ${isSearchFocused
                     ? 'border-blue-600 shadow-inner'
                     : 'border-neutral-300 dark:border-neutral-700'
-                }`}
+                  }`}
               >
                 {isSearchFocused && (
                   <Search className="w-4 h-4 text-neutral-500 mr-2 flex-shrink-0" />
@@ -301,9 +300,8 @@ export const Header = () => {
               className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 select-none mr-1"
             >
               <span
-                className={`w-2 h-2 rounded-full ${
-                  isConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
-                }`}
+                className={`w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+                  }`}
               />
               <span className="text-[#606060] dark:text-[#aaaaaa]">
                 {isConnected ? 'API Live' : 'API Sync'}
@@ -397,7 +395,7 @@ export const Header = () => {
                           <Tv className="w-5 h-5 text-neutral-500" />
                           <span>VidTube Studio</span>
                         </Link>
-                        {(user?.role === 'admin' || user?.role === 'super_admin') && (
+                        {(user?.role === 'moderator' || user?.role === 'admin' || user?.role === 'super_admin') && (
                           <Link
                             to="/admin"
                             onClick={() => setIsUserMenuOpen(false)}

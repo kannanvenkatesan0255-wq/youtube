@@ -17,7 +17,9 @@ const { recordEvent } = require('../services/analytics.service');
 const {
   evaluateVideoPlaybackEntitlements,
   recordDailyWatchUsage,
-  getDailyWatchSnapshot
+  getDailyWatchSnapshot,
+  sanitizeVideoListingList,
+  isAdminUser
 } = require('../services/entitlement.service');
 const { resolveEffectiveMembership, getDownloadPolicySettings } = require('../services/membership.service');
 const { evaluateCompletionState } = require('../services/history.service');
@@ -250,10 +252,11 @@ const getPublicVideos = async (req, res, next) => {
 
     const { category, search, sortBy = 'latest' } = req.query;
 
-    // Strict filter: Public videos only, ready status
+    // Strict filter: Public videos only, ready status, not removed by moderation
     const query = {
       visibility: VIDEO_VISIBILITY.PUBLIC,
-      processingStatus: VIDEO_PROCESSING_STATUS.READY
+      processingStatus: VIDEO_PROCESSING_STATUS.READY,
+      moderationStatus: { $ne: 'removed' }
     };
 
     if (category && category !== 'All') {
@@ -285,7 +288,7 @@ const getPublicVideos = async (req, res, next) => {
     return res.status(200).json(
       ApiResponse.success(
         {
-          videos,
+          videos: sanitizeVideoListingList(videos),
           pagination: {
             total,
             page,
@@ -350,7 +353,7 @@ const getMyVideos = async (req, res, next) => {
     return res.status(200).json(
       ApiResponse.success(
         {
-          videos,
+          videos: sanitizeVideoListingList(videos),
           pagination: {
             total,
             page,
@@ -386,7 +389,7 @@ const getVideoById = async (req, res, next) => {
     // Visibility Access Rule:
     // 1. Private videos can only be accessed by the video owner or admin
     if (video.visibility === VIDEO_VISIBILITY.PRIVATE) {
-      if (!req.user || (!video.owner._id.equals(req.user._id) && req.user.role !== 'admin')) {
+      if (!req.user || (!video.owner._id.equals(req.user._id) && !isAdminUser(req.user))) {
         return next(
           new ApiError(403, 'This video is private. You do not have permission to view it.')
         );
@@ -435,7 +438,8 @@ const updateVideo = async (req, res, next) => {
     }
 
     // Verify ownership
-    if (!video.owner.equals(req.user._id) && req.user.role !== 'admin') {
+    const isAdmin = isAdminUser(req.user);
+    if (!video.owner.equals(req.user._id) && !isAdmin) {
       return next(new ApiError(403, 'Forbidden. You do not have permission to edit this video.'));
     }
 
@@ -444,6 +448,11 @@ const updateVideo = async (req, res, next) => {
     if (category !== undefined) video.category = category;
     if (tags !== undefined) video.tags = tags;
     if (visibility !== undefined) {
+      if (video.moderationStatus === 'removed' && !isAdmin && visibility !== 'private') {
+        return next(
+          new ApiError(403, 'This video was removed by moderation and cannot be republished.')
+        );
+      }
       video.visibility = visibility;
       video.isPublished = visibility !== 'private';
     }
@@ -531,8 +540,15 @@ const updateVisibility = async (req, res, next) => {
     }
 
     // Verify ownership
-    if (!video.owner.equals(req.user._id) && req.user.role !== 'admin') {
+    const isAdmin = isAdminUser(req.user);
+    if (!video.owner.equals(req.user._id) && !isAdmin) {
       return next(new ApiError(403, 'Forbidden. You do not have permission to update this video visibility.'));
+    }
+
+    if (video.moderationStatus === 'removed' && !isAdmin && visibility !== 'private') {
+      return next(
+        new ApiError(403, 'This video was removed by moderation and cannot be republished.')
+      );
     }
 
     video.visibility = visibility;
@@ -566,7 +582,7 @@ const deleteVideo = async (req, res, next) => {
     }
 
     // Verify ownership
-    if (!video.owner.equals(req.user._id) && req.user.role !== 'admin') {
+    if (!video.owner.equals(req.user._id) && !isAdminUser(req.user)) {
       return next(new ApiError(403, 'Forbidden. You do not have permission to delete this video.'));
     }
 
@@ -588,10 +604,13 @@ const deleteVideo = async (req, res, next) => {
       }
     }
 
-    // 3. Decrement Channel video count
-    await Channel.findByIdAndUpdate(video.channel, {
-      $inc: { videosCount: -1 }
-    });
+    // 3. Decrement Channel video count only if video had been counted (processingStatus === 'ready')
+    if (video.processingStatus === VIDEO_PROCESSING_STATUS.READY) {
+      await Channel.findOneAndUpdate(
+        { _id: video.channel, videosCount: { $gt: 0 } },
+        { $inc: { videosCount: -1 } }
+      );
+    }
 
     // 4. Remove database record
     await Video.findByIdAndDelete(id);

@@ -11,11 +11,12 @@ import { Link } from 'react-router-dom';
 const REPORT_OPTIONS = [
   { value: 'spam', label: 'Spam or misleading', description: 'Mass-posted, scam, or commercially deceptive content' },
   { value: 'harassment', label: 'Harassment or bullying', description: 'Targeted personal attacks, threats, or intimidation' },
-  { value: 'hate_speech', label: 'Hate speech', description: 'Attacking protected groups, dehumanizing slurs, or incitement' },
-  { value: 'misinformation', label: 'Misinformation', description: 'Dangerous medical, civic, or deceptive conspiracies' },
-  { value: 'violence', label: 'Violent or graphic content', description: 'Sensational brutality, gore, or encouragement of injury' },
+  { value: 'hate', label: 'Hate speech', description: 'Attacking protected groups, dehumanizing slurs, or incitement' },
+  { value: 'misleading', label: 'Misinformation', description: 'Dangerous medical, civic, or deceptive conspiracies' },
+  { value: 'threatening', label: 'Violent or threatening content', description: 'Sensational brutality, gore, or encouragement of injury' },
   { value: 'copyright', label: 'Copyright infringement', description: 'Unauthorized broadcast of copyrighted materials' },
-  { value: 'sexual_content', label: 'Sexually explicit content', description: 'Pornography, explicit imagery, or solicitation' },
+  { value: 'inappropriate', label: 'Sexually explicit or inappropriate content', description: 'Pornography, explicit imagery, or inappropriate material' },
+  { value: 'impersonation', label: 'Impersonation', description: 'Pretending to be another creator, brand, or person' },
   { value: 'other', label: 'Other platform violation', description: 'Other violation of VidTube community guidelines' }
 ];
 

@@ -6,6 +6,7 @@ const Video = require('../models/Video');
 const WatchHistory = require('../models/WatchHistory');
 const Subscription = require('../models/Subscription');
 const { VIDEO_VISIBILITY, VIDEO_PROCESSING_STATUS } = require('../constants/appConstants');
+const { sanitizeVideoListingList } = require('./entitlement.service');
 
 const escapeRegExp = (value = '') => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -59,7 +60,7 @@ const getRecommendations = async ({
     ]);
     const pages = Math.ceil(total / parsedLimit) || 1;
     return {
-      videos,
+      videos: sanitizeVideoListingList(videos),
       pagination: {
         page: parsedPage,
         limit: parsedLimit,
@@ -102,7 +103,7 @@ const getRecommendations = async ({
     const pages = Math.ceil(total / parsedLimit) || 1;
 
     return {
-      videos,
+      videos: sanitizeVideoListingList(videos),
       pagination: {
         page: parsedPage,
         limit: parsedLimit,
@@ -155,7 +156,7 @@ const getRecommendations = async ({
     ]);
     const pages = Math.ceil(total / parsedLimit) || 1;
     return {
-      videos,
+      videos: sanitizeVideoListingList(videos),
       pagination: { page: parsedPage, limit: parsedLimit, total, pages, hasMore: parsedPage < pages }
     };
   }
@@ -237,7 +238,7 @@ const getRecommendations = async ({
   const pages = Math.ceil(total / parsedLimit) || 1;
 
   return {
-    videos: paginatedVideos,
+    videos: sanitizeVideoListingList(paginatedVideos),
     pagination: {
       page: parsedPage,
       limit: parsedLimit,
@@ -260,6 +261,7 @@ const getTrending = async (limit = 20) => {
   let trending = await Video.find({
     visibility: VIDEO_VISIBILITY.PUBLIC,
     processingStatus: VIDEO_PROCESSING_STATUS.READY,
+    moderationStatus: { $ne: 'removed' },
     createdAt: { $gte: recentWindow }
   })
     .sort({ views: -1, likesCount: -1, createdAt: -1 })
@@ -271,7 +273,8 @@ const getTrending = async (limit = 20) => {
   if (trending.length < 5) {
     trending = await Video.find({
       visibility: VIDEO_VISIBILITY.PUBLIC,
-      processingStatus: VIDEO_PROCESSING_STATUS.READY
+      processingStatus: VIDEO_PROCESSING_STATUS.READY,
+      moderationStatus: { $ne: 'removed' }
     })
       .sort({ views: -1, likesCount: -1, createdAt: -1 })
       .limit(parsedLimit)
@@ -279,7 +282,7 @@ const getTrending = async (limit = 20) => {
       .populate('owner', 'username fullName avatar');
   }
 
-  return trending;
+  return sanitizeVideoListingList(trending);
 };
 
 /**
@@ -296,7 +299,8 @@ const getRelated = async (videoId, limit = 15) => {
   const query = {
     _id: { $ne: targetVideo._id },
     visibility: VIDEO_VISIBILITY.PUBLIC,
-    processingStatus: VIDEO_PROCESSING_STATUS.READY
+    processingStatus: VIDEO_PROCESSING_STATUS.READY,
+    moderationStatus: { $ne: 'removed' }
   };
 
   const orClauses = [];
@@ -326,7 +330,8 @@ const getRelated = async (videoId, limit = 15) => {
     const additional = await Video.find({
       _id: { $nin: existingIds },
       visibility: VIDEO_VISIBILITY.PUBLIC,
-      processingStatus: VIDEO_PROCESSING_STATUS.READY
+      processingStatus: VIDEO_PROCESSING_STATUS.READY,
+      moderationStatus: { $ne: 'removed' }
     })
       .sort({ views: -1, createdAt: -1 })
       .limit(parsedLimit - related.length)
@@ -336,7 +341,7 @@ const getRelated = async (videoId, limit = 15) => {
     related = related.concat(additional);
   }
 
-  return related;
+  return sanitizeVideoListingList(related);
 };
 
 module.exports = {

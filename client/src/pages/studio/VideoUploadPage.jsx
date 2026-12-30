@@ -176,6 +176,32 @@ export const VideoUploadPage = () => {
     try {
       abortControllerRef.current = new AbortController();
 
+      // Upload custom thumbnail image to Cloudinary if selected and configured (never persist browser blob: URLs)
+      let uploadedThumbnailUrl = '';
+      let uploadedThumbnailPublicId = '';
+      const uploadCustomThumbnail = async () => {
+        if (!thumbnailFile) return;
+        try {
+          const thumbSigRes = await videoService.getUploadSignature({
+            resourceType: 'image',
+            folder: 'vidtube/thumbnails'
+          });
+          if (thumbSigRes?.data?.isConfigured) {
+            const thumbResult = await videoService.uploadDirectToCloudinary(
+              thumbnailFile,
+              thumbSigRes.data,
+              null,
+              abortControllerRef.current.signal
+            );
+            uploadedThumbnailUrl = thumbResult.secure_url || '';
+            uploadedThumbnailPublicId = thumbResult.public_id || '';
+          }
+        } catch (thumbErr) {
+          if (thumbErr.name === 'CanceledError' || thumbErr.message === 'canceled') throw thumbErr;
+          console.warn('Custom thumbnail upload skipped:', thumbErr.message);
+        }
+      };
+
       if (uploadType === 'short') {
         // --- SHORTS UPLOAD WORKFLOW ---
         const sigRes = await shortService.getUploadSignature();
@@ -217,8 +243,13 @@ export const VideoUploadPage = () => {
           publicId = `local_short_${Date.now()}`;
         }
 
+        await uploadCustomThumbnail();
         setUploadProgress(90);
         setUploadStatusText('Saving Short details to VidTube database...');
+
+        const resolvedThumbUrl =
+          uploadedThumbnailUrl ||
+          'https://images.unsplash.com/photo-1534447677768-be436bb09401?auto=format&fit=crop&w=800&q=80';
 
         // Create short record draft
         const createRes = await shortService.createShort({
@@ -229,7 +260,8 @@ export const VideoUploadPage = () => {
           soundTitle: soundTitle || 'Original Audio',
           videoUrl,
           publicId,
-          thumbnailUrl: thumbnailPreviewUrl || 'https://images.unsplash.com/photo-1534447677768-be436bb09401?auto=format&fit=crop&w=800&q=80',
+          thumbnailUrl: resolvedThumbUrl,
+          thumbnailPublicId: uploadedThumbnailPublicId,
           duration: uploadedDuration,
           width,
           height,
@@ -244,7 +276,8 @@ export const VideoUploadPage = () => {
         const completeRes = await shortService.completeUpload(shortId, {
           videoUrl,
           publicId,
-          thumbnailUrl: thumbnailPreviewUrl || createRes.data.thumbnailUrl,
+          thumbnailUrl: resolvedThumbUrl || createRes.data.thumbnailUrl,
+          thumbnailPublicId: uploadedThumbnailPublicId,
           duration: uploadedDuration,
           width,
           height,
@@ -302,6 +335,7 @@ export const VideoUploadPage = () => {
           publicId = `local_sample_${Date.now()}`;
         }
 
+        await uploadCustomThumbnail();
         setUploadProgress(90);
         setUploadStatusText('Saving video details to VidTube database...');
 
@@ -315,7 +349,10 @@ export const VideoUploadPage = () => {
           location,
           videoUrl,
           publicId,
-          thumbnailUrl: thumbnailPreviewUrl || 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=1200&q=80',
+          thumbnailUrl:
+            uploadedThumbnailUrl ||
+            'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=1200&q=80',
+          thumbnailPublicId: uploadedThumbnailPublicId,
           duration: uploadedDuration,
           width,
           height,

@@ -156,7 +156,11 @@ export const AdminReportsPage = () => {
             <option value="offensive">Offensive</option>
             <option value="hate">Hate Speech</option>
             <option value="threatening">Threatening</option>
+            <option value="misleading">Misleading / Misinformation</option>
             <option value="misleading_links">Harmful Links</option>
+            <option value="inappropriate">Inappropriate Content</option>
+            <option value="copyright">Copyright</option>
+            <option value="impersonation">Impersonation</option>
             <option value="other">Other</option>
           </select>
         </div>

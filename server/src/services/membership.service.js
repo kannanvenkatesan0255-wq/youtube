@@ -314,16 +314,22 @@ const resolveEffectiveMembership = async (userId) => {
   const freePlan = await MembershipPlan.findOne({ tier: MEMBERSHIP_TIERS.FREE }).lean();
 
   if (!membership) {
-    membership = await UserMembership.create({
-      user: userId,
-      plan: freePlan?._id || null,
-      planNameSnapshot: freePlan?.name || 'Free',
-      tier: MEMBERSHIP_TIERS.FREE,
-      billingCycle: BILLING_CYCLES.MONTHLY,
-      status: MEMBERSHIP_STATUS.ACTIVE,
-      startDate: new Date(),
-      endDate: null
-    });
+    membership = await UserMembership.findOneAndUpdate(
+      { user: userId },
+      {
+        $setOnInsert: {
+          user: userId,
+          plan: freePlan?._id || null,
+          planNameSnapshot: freePlan?.name || 'Free',
+          tier: MEMBERSHIP_TIERS.FREE,
+          billingCycle: BILLING_CYCLES.MONTHLY,
+          status: MEMBERSHIP_STATUS.ACTIVE,
+          startDate: new Date(),
+          endDate: null
+        }
+      },
+      { upsert: true, new: true }
+    );
   }
 
   const now = new Date();

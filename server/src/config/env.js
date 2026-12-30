@@ -327,6 +327,11 @@ const validateProductionConfig = () => {
       'SMTP_HOST / SMTP_USER / SMTP_PASS are not fully configured. Login security OTP emails for unrecognized devices/locations will fail with HTTP 503 until SMTP is configured in Render Environment.'
     );
   }
+  if (!stripSurroundingQuotes(process.env.TRUST_PROXY || '')) {
+    warnings.push(
+      'TRUST_PROXY is unset and defaults to "loopback". Set TRUST_PROXY=1 in Render Environment so rate limiting and IP geolocation use real client IPs.'
+    );
+  }
 
   return { errors, warnings };
 };
